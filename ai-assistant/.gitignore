@@ -14,6 +14,7 @@ build/
 *.egg-info/
 logs/
 *.log
+booking-service/
 
 # Grafana / Prometheus runtime data
 observability/grafana/lib/
