@@ -1,6 +1,6 @@
 """Сценарий: просмотр и отмена бронирования."""
 
-from tests.conftest import SEARCH_DATE, nlu_json
+from tests.conftest import SEARCH_DATE, async_client, nlu_json, run
 
 USER = "user-42"
 SESSION = "session-7"
@@ -28,9 +28,7 @@ def _booked_state(transport_state, user=USER):
     transport_state["flights"]["SU-100"]["seats_available"] -= 1
 
 
-async def test_list_bookings_shows_data_from_service(
-    client, fake_llm, transport_state
-):
+def test_list_bookings_shows_data_from_service(app, fake_llm, transport_state):
     """Список бронирований берётся из сервиса, включая отменённые."""
 
     _booked_state(transport_state)
@@ -44,36 +42,44 @@ async def test_list_bookings_shows_data_from_service(
     fake_llm.scripted_answers = [
         nlu_json(intent="list_bookings", utterance="покажи мои бронирования")
     ]
-    answer = await _send(client, "Покажи мои бронирования")
-    assert "booking-001" in answer
-    assert "booking-002" in answer
-    assert "SU-100" in answer
-    # Статусы отображаются из данных сервиса, не выдумываются.
-    assert "подтверждено" in answer
-    assert "отменено" in answer
+
+    async def scenario():
+        async with async_client(app) as client:
+            answer = await _send(client, "Покажи мои бронирования")
+            assert "booking-001" in answer
+            assert "booking-002" in answer
+            assert "SU-100" in answer
+            # Статусы отображаются из данных сервиса, не выдумываются.
+            assert "подтверждено" in answer
+            assert "отменено" in answer
+
+    run(scenario())
 
 
-async def test_cancel_by_number(client, fake_llm, transport_state):
+def test_cancel_by_number(app, fake_llm, transport_state):
     """Отмена бронирования по номеру из списка активных."""
 
     _booked_state(transport_state)
     fake_llm.scripted_answers = [
         nlu_json(intent="cancel", booking_choice=1, utterance="отмени первое"),
     ]
-    answer = await _send(client, "Отмени моё бронирование")
-    assert "booking-001" in answer
-    assert "отменено" in answer
-    # Сервис действительно перевёл бронирование в cancelled.
-    assert (
-        transport_state["bookings"]["booking-001"]["status"] == "cancelled"
-    )
-    # Место возвращено в продажу.
-    assert transport_state["flights"]["SU-100"]["seats_available"] == 8
+
+    async def scenario():
+        async with async_client(app) as client:
+            answer = await _send(client, "Отмени моё бронирование")
+            assert "booking-001" in answer
+            assert "отменено" in answer
+            # Сервис действительно перевёл бронирование в cancelled.
+            assert (
+                transport_state["bookings"]["booking-001"]["status"] == "cancelled"
+            )
+            # Место возвращено в продажу.
+            assert transport_state["flights"]["SU-100"]["seats_available"] == 8
+
+    run(scenario())
 
 
-async def test_cancel_requires_selection_when_multiple(
-    client, fake_llm, transport_state
-):
+def test_cancel_requires_selection_when_multiple(app, fake_llm, transport_state):
     """С несколькими активными бронированиями агент просит уточнить."""
 
     _booked_state(transport_state)
@@ -87,13 +93,16 @@ async def test_cancel_requires_selection_when_multiple(
     fake_llm.scripted_answers = [
         nlu_json(intent="cancel", utterance="отмени бронирование")
     ]
-    answer = await _send(client, "Отмени моё бронирование")
-    assert "назовите номер" in answer.lower() or "какое" in answer.lower()
+
+    async def scenario():
+        async with async_client(app) as client:
+            answer = await _send(client, "Отмени моё бронирование")
+            assert "назовите номер" in answer.lower() or "какое" in answer.lower()
+
+    run(scenario())
 
 
-async def test_cancel_single_booking_asks_confirmation(
-    client, fake_llm, transport_state
-):
+def test_cancel_single_booking_asks_confirmation(app, fake_llm, transport_state):
     """Единственное бронирование отменяется после явного подтверждения."""
 
     _booked_state(transport_state)
@@ -101,18 +110,21 @@ async def test_cancel_single_booking_asks_confirmation(
         nlu_json(intent="cancel", utterance="отмени"),
         nlu_json(intent="cancel", confirm=True, utterance="да"),
     ]
-    answer = await _send(client, "Отмени моё бронирование")
-    assert "да" in answer.lower() or "отменить" in answer.lower()
-    answer2 = await _send(client, "Да, отмени")
-    assert "отменено" in answer2
-    assert (
-        transport_state["bookings"]["booking-001"]["status"] == "cancelled"
-    )
+
+    async def scenario():
+        async with async_client(app) as client:
+            answer = await _send(client, "Отмени моё бронирование")
+            assert "да" in answer.lower() or "отменить" in answer.lower()
+            answer2 = await _send(client, "Да, отмени")
+            assert "отменено" in answer2
+            assert (
+                transport_state["bookings"]["booking-001"]["status"] == "cancelled"
+            )
+
+    run(scenario())
 
 
-async def test_cancel_declined_confirmation_keeps_booking(
-    client, fake_llm, transport_state
-):
+def test_cancel_declined_confirmation_keeps_booking(app, fake_llm, transport_state):
     """Отказ от подтверждения сохраняет бронирование активным."""
 
     _booked_state(transport_state)
@@ -120,9 +132,14 @@ async def test_cancel_declined_confirmation_keeps_booking(
         nlu_json(intent="cancel", utterance="отмени"),
         nlu_json(intent="cancel", confirm=False, utterance="нет"),
     ]
-    await _send(client, "Отмени моё бронирование")
-    answer2 = await _send(client, "Нет, не надо")
-    assert "оставляю" in answer2.lower() or "активн" in answer2.lower()
-    assert (
-        transport_state["bookings"]["booking-001"]["status"] == "confirmed"
-    )
+
+    async def scenario():
+        async with async_client(app) as client:
+            await _send(client, "Отмени моё бронирование")
+            answer2 = await _send(client, "Нет, не надо")
+            assert "оставляю" in answer2.lower() or "активн" in answer2.lower()
+            assert (
+                transport_state["bookings"]["booking-001"]["status"] == "confirmed"
+            )
+
+    run(scenario())

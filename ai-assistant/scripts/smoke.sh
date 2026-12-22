@@ -41,6 +41,15 @@ code=$(chat '{"user_id":"smoke-u","session_id":"smoke-s","message":"Отмени
 [ "$code" = 200 ] || fail "cancel status $code"
 ok "бронирование/список/отмена"
 
+# 502 при мёртвой зависимости (до проверки лимита: иначе лимит уже исчерпан
+# и запрос к мёртвому сервису получит 429 вместо 502)
+docker compose stop booking-service >/dev/null
+code=$(chat '{"user_id":"smoke-u","session_id":"smoke-s2","message":"Найди рейсы из Москвы в Казань на 10 октября"}')
+[ "$code" = 502 ] || fail "ожидали 502, got $code"
+docker compose start booking-service >/dev/null
+sleep 5
+ok "502 при недоступности booking-service"
+
 # 429 до LLM (лимит 5/minute по умолчанию)
 for i in $(seq 1 8); do
   code=$(chat '{"user_id":"smoke-u","session_id":"smoke-s","message":"привет"}')
@@ -51,14 +60,6 @@ curl -s -D /tmp/smoke.headers -o /dev/null localhost:8000/chat -H 'Content-Type:
   -d '{"user_id":"smoke-u","session_id":"smoke-s","message":"привет"}' || true
 grep -qi "retry-after" /tmp/smoke.headers || fail "нет Retry-After"
 ok "429 + Retry-After"
-
-# 502 при мёртвой зависимости
-docker compose stop booking-service >/dev/null
-code=$(chat '{"user_id":"smoke-u","session_id":"smoke-s2","message":"Найди рейсы из Москвы в Казань на 10 октября"}')
-[ "$code" = 502 ] || fail "ожидали 502, got $code"
-docker compose start booking-service >/dev/null
-sleep 5
-ok "502 при недоступности booking-service"
 
 # метрики
 M=$(curl -s localhost:8000/metrics)

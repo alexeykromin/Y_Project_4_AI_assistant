@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     rate_limit: str = "5/minute"
     rate_limit_retry_after_seconds: int = Field(default=30, ge=1)
 
+    # --- Ограничение памяти диалогов ---
+    memory_max_sessions: int = Field(default=1000, ge=1)
+    memory_ttl_seconds: float = Field(default=86400.0, gt=0)
+
     # --- HTTP-сервер ---
     ai_service_host: str = "0.0.0.0"
     ai_service_port: int = 8000

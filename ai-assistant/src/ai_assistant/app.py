@@ -6,9 +6,10 @@ GET /metrics. Частота POST /chat ограничивается через 
 Каждый HTTP-запрос сопровождается структурным JSON-логом и метриками.
 """
 
+import asyncio
 import time
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from slowapi import Limiter
@@ -128,7 +129,10 @@ def create_app(
     app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
 
     if store is None:
-        store = MemoryStore()
+        store = MemoryStore(
+            max_sessions=settings.memory_max_sessions,
+            ttl_seconds=settings.memory_ttl_seconds,
+        )
     if llm is None:
         if settings.llm_fake_enabled:
             llm = FakeLLMClient(model="fake-model")
@@ -171,7 +175,6 @@ def create_app(
                 tokens=None,
                 error_category="internal",
                 error_message="Необработанная ошибка ИИ-сервиса",
-                exc_info=True,
             )
             raise
         duration_s = time.perf_counter() - start
@@ -207,25 +210,44 @@ def create_app(
                 error_message=message,
             )
         else:
-            log_event(
-                logger,
-                "INFO",
-                "http_request_completed",
-                method=request.method,
-                route=route_path,
-                status_code=status_code,
-                duration_ms=round(duration_s * 1000, 1),
-                model=model,
-                tokens=tokens,
-                error_category=None,
-                error_message=None,
+            fields: dict[str, object] = {
+                "method": request.method,
+                "route": route_path,
+                "status_code": status_code,
+                "duration_ms": round(duration_s * 1000, 1),
+                "model": model,
+                "tokens": tokens,
+                "error_category": None,
+                "error_message": None,
+            }
+            booking_error_type = getattr(
+                request.state, "booking_error_type", None
             )
+            if booking_error_type is not None:
+                fields["booking_error_type"] = booking_error_type
+            log_event(logger, "INFO", "http_request_completed", **fields)
         return response
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        """Проверка готовности; используется Docker Compose healthcheck."""
+    async def health(request: Request) -> Response:
+        """Проверка готовности: лёгкий GET /airports сервиса бронирований.
 
+        Таймаут проверки — не более 2 секунд. Бизнес-ошибка или
+        недоступность booking-service считаются деградацией и дают
+        503 {"status": "degraded"}; успешный ответ — 200 {"status": "ok"}.
+        Ошибка готовности не является ошибкой чата.
+        """
+
+        try:
+            await asyncio.wait_for(booking.get_airports(), timeout=2.0)
+        except (BookingError, BookingServiceUnavailable, asyncio.TimeoutError):
+            request.state.error_category = "booking_service"
+            request.state.error_message = (
+                "Сервис бронирований недоступен для проверки готовности"
+            )
+            return JSONResponse(
+                status_code=503, content={"status": "degraded"}
+            )
         return {"status": "ok"}
 
     @app.post("/chat", response_model=ChatResponse)
@@ -254,6 +276,11 @@ def create_app(
                 "total": input_tokens + output_tokens,
             }
 
+        if isinstance(outcome.error, BookingError):
+            # D1: бизнес-исход booking остаётся HTTP 200, но тип ошибки
+            # попадает в лог события http_request_completed для наблюдаемости.
+            request.state.booking_error_type = outcome.error.error_type
+
         if outcome.http_status >= 400:
             if isinstance(outcome.error, BookingServiceUnavailable):
                 request.state.error_category = "booking_service"
@@ -271,7 +298,7 @@ def create_app(
 
     from prometheus_fastapi_instrumentator import Instrumentator
 
-    Instrumentator().instrument(app).expose(
+    Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
         app, endpoint="/metrics", include_in_schema=False
     )
 

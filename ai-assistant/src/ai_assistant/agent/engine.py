@@ -31,6 +31,8 @@ from ai_assistant.jsonlog import CATALOG
 from ai_assistant.llm.base import LLMError, LLMUsage
 from ai_assistant.memory import MemoryStore
 
+UNKNOWN_FLIGHT_ID = -1  # sentinel: явно названный id не найден в списке
+
 FALLBACK_ANSWER = (
     "Я помогу найти рейсы, забронировать билет или отменить бронирование. "
     "Скажите, откуда, куда и когда планируете лететь — например: "
@@ -179,24 +181,46 @@ class FlightAgent:
         *,
         endpoint: str = "/chat",
     ) -> AgentOutcome:
-        """Обрабатывает одно сообщение пользователя."""
+        """Обрабатывает одно сообщение пользователя.
+
+        Ходы одной сессии (составной ключ user_id + session_id)
+        сериализуются отдельной asyncio.Lock: чтение состояния, NLU,
+        вызовы инструментов и запись истории выполняются атомарно.
+        Разные сессии обрабатываются параллельно.
+        """
+
+        async with self.store.session_lock(user_id, session_id):
+            return await self._handle_turn(
+                user_id, session_id, message, endpoint=endpoint
+            )
+
+    async def _handle_turn(
+        self,
+        user_id: str,
+        session_id: str,
+        message: str,
+        *,
+        endpoint: str = "/chat",
+    ) -> AgentOutcome:
+        """Тело одного хода; вызывается под блокировкой сессии."""
 
         tools: list[str] = []
         usages: list[LLMUsage] = []
         model: str | None = None
         slots: Slots | None = None
         try:
-            pending = await self.store.get_pending_slots(session_id)
-            session = await self.store.get_session(session_id)
-            slots, llm_result = await run_nlu(
+            pending = await self.store.get_pending_slots(user_id, session_id)
+            session = await self.store.get_session(user_id, session_id)
+            slots, llm_results = await run_nlu(
                 self.llm,
                 list(session.messages),
                 message,
                 pending,
                 endpoint=endpoint,
             )
-            usages.append(llm_result.usage)
-            model = llm_result.model
+            for llm_result in llm_results:
+                usages.append(llm_result.usage)
+            model = llm_results[-1].model if llm_results else None
 
             awaiting = pending.get("awaiting_cancel_confirm")
             if awaiting and slots.confirm is not None:
@@ -204,7 +228,7 @@ class FlightAgent:
                     user_id, str(awaiting), slots.confirm, tools
                 )
                 await self._finish_turn(
-                    session_id, message, answer, slots, None
+                    user_id, session_id, message, answer, slots, None
                 )
                 return AgentOutcome(
                     answer=answer,
@@ -236,7 +260,7 @@ class FlightAgent:
                 answer = FALLBACK_ANSWER
 
             await self._finish_turn(
-                session_id, message, answer, slots, awaiting_next
+                user_id, session_id, message, answer, slots, awaiting_next
             )
             return AgentOutcome(
                 answer=answer, usages=usages, model=model, tools=tools
@@ -248,7 +272,7 @@ class FlightAgent:
             )
             if slots is not None:
                 await self._finish_turn(
-                    session_id, message, apology, slots, None
+                    user_id, session_id, message, apology, slots, None
                 )
             return AgentOutcome(
                 answer=apology,
@@ -300,7 +324,9 @@ class FlightAgent:
 
         result = await self._search_core(user_id, slots, tools)
         if result.ready:
-            await self.store.set_last_flights(session_id, result.display)
+            await self.store.set_last_flights(
+                user_id, session_id, result.display
+            )
         return result.answer, None
 
     async def _run_book(
@@ -308,7 +334,7 @@ class FlightAgent:
     ) -> tuple[str, str | None]:
         """Создание бронирования выбранного рейса."""
 
-        last = await self.store.get_last_flights(session_id)
+        last = await self.store.get_last_flights(user_id, session_id)
         if not last:
             has_route = (
                 slots.origin_city is not None
@@ -323,7 +349,7 @@ class FlightAgent:
                 result = await self._search_core(user_id, slots, tools)
                 if result.ready:
                     await self.store.set_last_flights(
-                        session_id, result.display
+                        user_id, session_id, result.display
                     )
                     return (
                         result.answer
@@ -343,6 +369,12 @@ class FlightAgent:
             return (
                 "Какой рейс забронировать? Назовите номер из списка или "
                 "скажите «самый дешёвый».",
+                None,
+            )
+        if choice == UNKNOWN_FLIGHT_ID:
+            return (
+                f"Рейс {slots.flight_id} не найден среди показанных "
+                "вариантов.",
                 None,
             )
         if not 1 <= choice <= len(last):
@@ -659,7 +691,7 @@ class FlightAgent:
             for index, flight in enumerate(flights, start=1):
                 if flight["flight_id"] == slots.flight_id:
                     return index
-            return -1  # явно неверный идентификатор
+            return UNKNOWN_FLIGHT_ID  # явно неверный идентификатор
         utterance = slots.utterance.lower()
         if "дешев" in utterance or "дешёв" in utterance:
             cheapest = min(flights, key=lambda f: f.get("price", 0))
@@ -670,6 +702,7 @@ class FlightAgent:
 
     async def _finish_turn(
         self,
+        user_id: str,
         session_id: str,
         message: str,
         answer: str,
@@ -678,8 +711,9 @@ class FlightAgent:
     ) -> None:
         """Сохраняет историю и контекст после завершённого обмена."""
 
-        await self.store.append_turn(session_id, message, answer)
+        await self.store.append_turn(user_id, session_id, message, answer)
         await self.store.set_pending_slots(
+            user_id,
             session_id,
             {
                 "last_slots": _slots_to_context(slots),

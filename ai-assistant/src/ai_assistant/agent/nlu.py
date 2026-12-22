@@ -172,12 +172,13 @@ async def run_nlu(
     pending_slots: dict,
     *,
     endpoint: str = "/chat",
-) -> tuple[Slots, LLMResult]:
+) -> tuple[Slots, list[LLMResult]]:
     """Разбирает сообщение пользователя с учётом истории сессии.
 
-    Возвращает распознанные слоты и исходный результат модели (для \
-метрик токенов). При ошибке разбора делает одну повторную попытку \
-с подсказкой об ошибке, затем поднимает NLUError.
+    Возвращает распознанные слоты и список результатов всех обращений к
+    модели (включая повторную попытку) — так расход токенов каждой
+    попытки попадает в метрики. При ошибке разбора делает одну повторную
+    попытку с подсказкой об ошибке, затем поднимает NLUError.
     """
 
     context = build_history_context(pending_slots)
@@ -196,9 +197,11 @@ async def run_nlu(
             ),
         },
     ]
+    results: list[LLMResult] = []
     result = await llm.chat(
         messages, endpoint=endpoint, response_format={"type": "json_object"}
     )
+    results.append(result)
     try:
         slots = parse_slots(result.content)
     except NLUError as first_error:
@@ -221,5 +224,6 @@ async def run_nlu(
             endpoint=endpoint,
             response_format={"type": "json_object"},
         )
+        results.append(result)
         slots = parse_slots(result.content)
-    return slots, result
+    return slots, results

@@ -54,3 +54,17 @@ def record_llm_usage(model: str, endpoint: str, tokens: int) -> None:
     """Учитывает расход токенов одного обращения к модели."""
 
     llm_token_usage_total.labels(model=model, endpoint=endpoint).inc(tokens)
+
+
+def reset_metrics() -> None:
+    """Сбрасывает собственные счётчики (изоляция тестов друг от друга)."""
+
+    for counter in (
+        llm_token_usage_total,
+        agent_tool_calls_total,
+        booking_service_errors_total,
+    ):
+        children = getattr(counter, "_metrics", {})
+        for child in list(children.values()):
+            child.reset()
+        children.clear()

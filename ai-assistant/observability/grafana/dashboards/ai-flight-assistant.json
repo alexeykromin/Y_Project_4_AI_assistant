@@ -255,8 +255,8 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(1.0, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "максимальная задержка (p100)",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99 все эндпоинты",
           "refId": "C"
         }
       ],
@@ -321,8 +321,8 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "Ошибок за 5 мин: {{error_type}}"
+              "id": "byRegexp",
+              "options": "/Ошибок за 5 мин:.*/"
             },
             "properties": [
               {

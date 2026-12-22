@@ -6,11 +6,14 @@
 который отвечает по контракту с предопределёнными данными.
 """
 
+import asyncio
 import json
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 
+from ai_assistant import metrics
 from ai_assistant.app import create_app
 from ai_assistant.llm.fake import FakeLLMClient
 from ai_assistant.settings import Settings
@@ -183,6 +186,14 @@ def nlu_json(**kwargs) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+@pytest.fixture(autouse=True)
+def isolated_metrics():
+    """Обнуляет собственные счётчики Prometheus перед каждым тестом."""
+
+    metrics.reset_metrics()
+    yield
+
+
 @pytest.fixture
 def transport_state():
     """Состояние мок-сервиса бронирований для одного теста."""
@@ -234,18 +245,24 @@ def app(settings, booking_transport, fake_llm):
     )
 
 
-@pytest.fixture
-async def client(app):
-    """AsyncClient для запросов к приложению."""
-
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://test"
-    ) as test_client:
-        yield test_client
-
-
 def chat_payload(user_id="user-42", session_id="session-7", message="привет"):
     """Собирает тело POST /chat."""
 
     return {"user_id": user_id, "session_id": session_id, "message": message}
+
+
+@asynccontextmanager
+async def async_client(app):
+    """AsyncClient поверх ASGI-приложения для синхронных тестов (O6)."""
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        yield client
+
+
+def run(coro):
+    """Выполняет сценарий в отдельном событийном цикле (O6)."""
+
+    return asyncio.run(coro)

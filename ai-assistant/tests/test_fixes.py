@@ -155,7 +155,7 @@ def test_nlu_retry_counts_both_usages(app, fake_llm):
             r = await client.post("/chat", json=_payload("u", "s", "Привет"))
             assert r.status_code == 200
             value = REGISTRY.get_sample_value(
-                "llm_token_usage_total_total", {"model": "fake-model", "endpoint": "/chat"}
+                "llm_token_usage_total", {"model": "fake-model", "endpoint": "/chat"}
             )
             assert value == 240.0  # два вызова по (100+20)
     run(scenario())
