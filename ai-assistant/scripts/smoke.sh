@@ -77,9 +77,18 @@ grep -Eq '"timestamp": "[0-9-]+T[0-9:]+\.[0-9]{3}Z"' /tmp/smoke.logs || fail "ti
 grep -q 'Traceback' /tmp/smoke.logs && fail "стек в логах"
 ok "логи по контракту"
 
-# Prometheus и Grafana provisioning
+
+# Prometheus и Grafana provisioning (с ожиданием первого scrape/скана)
+for i in $(seq 1 15); do
+  curl -s localhost:9090/api/v1/targets | grep -q '"health":"up"' && break
+  sleep 2
+done
 curl -s localhost:9090/api/v1/targets | grep -q '"health":"up"' || fail "prometheus target не up"
-curl -s -u admin:admin localhost:3000/api/search?query=AI | grep -q 'ai-flight-assistant' || fail "дашборд не provisioned"
+for i in $(seq 1 30); do
+  curl -s -u admin:admin 'localhost:3000/api/search?query=AI' | grep -q 'ai-flight-assistant' && break
+  sleep 2
+done
+curl -s -u admin:admin 'localhost:3000/api/search?query=AI' | grep -q 'ai-flight-assistant' || fail "дашборд не provisioned"
 ok "prometheus scrape + grafana provisioning"
 
 echo "SMOKE PASS"
