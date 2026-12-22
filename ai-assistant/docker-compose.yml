@@ -1,0 +1,58 @@
+services:
+  ai-service:
+    build:
+      context: .
+    image: ai-flight-assistant:latest
+    env_file:
+      - .env
+    environment:
+      # Внутренние адреса контейнеров; при необходимости переопределяются
+      # значениями из .env для локальной отладки.
+      BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL:-http://booking-service:8671}
+    ports:
+      - "8000:8000"
+    depends_on:
+      booking-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "uv", "run", "--no-sync", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  booking-service:
+    # Образ собирается из выданной папки booking-service до запуска:
+    # cd booking-service && docker build -t booking-service:latest .
+    image: booking-service:latest
+    ports:
+      - "8671:8671"
+    healthcheck:
+      test: ["CMD", "uv", "run", "--no-sync", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8671/airports', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - ai-service
+
+  grafana:
+    image: grafana/grafana:11.5.0
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus

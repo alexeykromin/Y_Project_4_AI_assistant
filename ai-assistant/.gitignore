@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[codz]
+.venv/
+.pytest_cache/
+.hypothesis/
+
+# Секреты и локальная конфигурация
+.env
+
+# Артефакты сборки и запуска
+dist/
+build/
+*.egg-info/
+logs/
+*.log
+
+# Grafana / Prometheus runtime data
+observability/grafana/lib/
+observability/prometheus/data/
+
+# Служебное
+.DS_Store
