@@ -71,7 +71,7 @@ docker compose up --build
 ### Консольный клиент
 
 ```bash
-uv run --project ./agent-cli ai-flight-chat http://localhost:8000
+uv run --project ../agent-cli ai-flight-chat http://localhost:8000
 ```
 
 Клиент создаёт `user_id` и `session_id`, отправляет каждое сообщение в `POST /chat` и печатает ответ агента; контекст сохраняется, пока работает клиент. Выход — `/exit`.
