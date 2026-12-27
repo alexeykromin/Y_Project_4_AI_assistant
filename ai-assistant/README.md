@@ -4,18 +4,7 @@
 
 ## Архитектура
 
-```text
-agent-cli ──POST /chat──► ai-service ──► LLM API (OpenAI-совместимый)
-                          │  ▲            разбор сообщения в JSON-слоты
-                          │  └── ответы агента
-                          ▼
-                    booking-service (HTTP API: /airports /flights /bookings ...)
-                          ▲
-                          │ scrape /metrics
-                    prometheus ◄──── дашборды grafana
-```
-
-- **ai-service** (FastAPI, этот репозиторий): единый эндпоинт `POST /chat`, эндпоинт `GET /health`, метрики `GET /metrics`.
+- **ai-service** (FastAPI): единый эндпоинт `POST /chat`, эндпоинт `GET /health`, метрики `GET /metrics`.
   - `llm/client.py` — единый `LLMClient` для всех обращений к модели; параллелизм ограничен `asyncio.Semaphore` (`LLM_MAX_CONCURRENT_REQUESTS`). Протокол OpenAI-совместимый, поэтому работает с любым провайдером заданным `LLM_BASE_URL`/`LLM_MODEL`.
   - `llm/fake.py` — заглушка с предсказуемыми ответами для тестов; включается переменной `LLM_FAKE_ENABLED=1` или передаётся в `create_app` напрямую. Два режима: scripted (последовательность ответов для тестов) и rules (детерминированный разбор сообщения по ключевым словам — позволяет поднять и проверить сервис без ключа к реальной модели).
   - `agent/nlu.py` — слой понимания: системный промпт со строгой JSON-схемой (`intent`, `origin`, `date`, `direct_only`, …) и парсер, который проверяет ответ модели по схеме и отбрасывает недопустимые значения. Модель выбирает значения только из сообщения и контекста сессии; все факты (коды, цены, рейсы, бронирования) агент берёт из API — выдумывать нечего.
@@ -35,7 +24,7 @@ agent-cli ──POST /chat──► ai-service ──► LLM API (OpenAI-сов�
 | Переменная | Обязательна | Назначение |
 |---|---|---|
 | `LLM_API_KEY` | да | ключ внешнего LLM API |
-| `LLM_MODEL` | да | имя модели (например `glm-4.5`) |
+| `LLM_MODEL` | да | имя модели  |
 | `LLM_BASE_URL` | нет | базовый URL OpenAI-совместимого API (по умолчанию `https://api.openai.com/v1`) |
 | `LLM_TIMEOUT_SECONDS` | нет | таймаут обращения к модели (60) |
 | `LLM_MAX_CONCURRENT_REQUESTS` | нет | лимит одновременных обращений к модели (4) |
@@ -148,9 +137,7 @@ ai-assistant/
 │   ├── app.py, main.py         # FastAPI, точка входа uvicorn
 │   ├── booking.py, memory.py, settings.py, jsonlog.py, metrics.py
 ├── tests/                      # 35 тестов всех сценариев
-├── Dockerfile, docker-compose.yml, .env.example, README.md
-└── booking-service не входит в репозиторий — соберите его отдельно
-    из выданной папки: docker build -t booking-service:latest .
+└──  Dockerfile, docker-compose.yml, .env.example, README.md
 ```
 
 ## Известные ограничения и решения
