@@ -22,6 +22,9 @@ done
 curl -sf localhost:8000/health >/dev/null || fail "ai-service не готов"
 ok "стек поднят, /health 200"
 
+# окно rate limit (5/minute на IP) могло быть исчерпано предыдущими запросами
+sleep 65
+
 chat() { curl -s -o /tmp/smoke.body -w '%{http_code}' localhost:8000/chat \
   -H 'Content-Type: application/json' -d "$1"; }
 

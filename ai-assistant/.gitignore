@@ -22,3 +22,4 @@ observability/prometheus/data/
 
 # Служебное
 .DS_Store
+.vscode/
