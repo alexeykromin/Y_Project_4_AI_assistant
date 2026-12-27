@@ -136,7 +136,7 @@ ai-assistant/
 │   ├── llm/                    # LLMClient, заглушка для тестов
 │   ├── app.py, main.py         # FastAPI, точка входа uvicorn
 │   ├── booking.py, memory.py, settings.py, jsonlog.py, metrics.py
-├── tests/                      # 35 тестов всех сценариев
+├── tests/                      # 36 тестов всех сценариев
 └──  Dockerfile, docker-compose.yml, .env.example, README.md
 ```
 
