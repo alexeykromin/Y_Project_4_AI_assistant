@@ -137,7 +137,6 @@ curl -s http://localhost:8000/chat -H 'Content-Type: application/json' -d '{
 
 ```text
 ai-assistant/
-├── agent-cli/                  # консольный клиент (выдаётся готовым)
 ├── observability/
 │   ├── prometheus.yml
 │   └── grafana/
