@@ -277,7 +277,7 @@ def create_app(
             }
 
         if isinstance(outcome.error, BookingError):
-            # D1: бизнес-исход booking остаётся HTTP 200, но тип ошибки
+            # Бизнес-исход booking: бизнес-исход booking остаётся HTTP 200, но тип ошибки
             # попадает в лог события http_request_completed для наблюдаемости.
             request.state.booking_error_type = outcome.error.error_type
 

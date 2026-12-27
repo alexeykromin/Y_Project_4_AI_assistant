@@ -253,7 +253,7 @@ def chat_payload(user_id="user-42", session_id="session-7", message="приве�
 
 @asynccontextmanager
 async def async_client(app):
-    """AsyncClient поверх ASGI-приложения для синхронных тестов (O6)."""
+    """AsyncClient поверх ASGI-приложения для синхронных тестов."""
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -263,6 +263,6 @@ async def async_client(app):
 
 
 def run(coro):
-    """Выполняет сценарий в отдельном событийном цикле (O6)."""
+    """Выполняет сценарий в отдельном событийном цикле."""
 
     return asyncio.run(coro)

@@ -159,7 +159,7 @@ def log_event(
     level — имя уровня ('INFO', 'ERROR', ...); event — имя события
     (http_request_completed, http_request_failed, ...).
 
-    exc_info намеренно игнорируется: стек в логи не попадает (M4).
+    exc_info намеренно игнорируется: стек в логи не попадает.
     """
 
     fields.pop("exc_info", None)

@@ -19,7 +19,7 @@ def _payload(user, session, message):
     return {"user_id": user, "session_id": session, "message": message}
 
 
-# --- M1 ---
+# --- изоляция пользователей и сессий ---
 
 def test_same_session_id_different_users_isolated(app, fake_llm, transport_state):
     fake_llm.scripted_answers = [
@@ -63,7 +63,7 @@ def test_same_session_id_book_does_not_leak_flights(app, fake_llm, transport_sta
     run(scenario())
 
 
-# --- M2 ---
+# --- атомарность хода ---
 
 def test_concurrent_turns_same_session_serialized(app, fake_llm, transport_state, settings, booking_transport):
     from ai_assistant.app import create_app
@@ -98,7 +98,7 @@ def test_concurrent_turns_same_session_serialized(app, fake_llm, transport_state
     run(scenario())
 
 
-# --- M3 ---
+# --- метрики: исключение /metrics ---
 
 def test_metrics_endpoint_not_observed(app):
     async def scenario():
@@ -110,7 +110,7 @@ def test_metrics_endpoint_not_observed(app):
     run(scenario())
 
 
-# --- M4 ---
+# --- контракт логов ---
 
 def test_log_timestamp_utc_ms():
     logger = build_logger("test", "INFO")
@@ -145,7 +145,7 @@ def test_log_has_no_stack():
     assert "Traceback" not in stream.getvalue()
 
 
-# --- M5 ---
+# --- учёт токенов при retry ---
 
 def test_nlu_retry_counts_both_usages(app, fake_llm):
     fake_llm.scripted_answers = ["это не json", nlu_json(intent="small_talk", utterance="привет")]
@@ -161,7 +161,7 @@ def test_nlu_retry_counts_both_usages(app, fake_llm):
     run(scenario())
 
 
-# --- D1=C ---
+# --- бизнес-ошибки booking: мост в лог ---
 
 def test_booking_error_log_bridge(app, fake_llm, transport_state, caplog):
     transport_state["bookings"]["booking-001"] = {
@@ -191,7 +191,7 @@ def test_booking_error_log_bridge(app, fake_llm, transport_state, caplog):
     run(scenario())
 
 
-# --- O2 ---
+# --- readiness ---
 
 def test_health_reflects_booking_state(app, transport_state):
     async def scenario():
@@ -202,7 +202,7 @@ def test_health_reflects_booking_state(app, transport_state):
     run(scenario())
 
 
-# --- O3 ---
+# --- вытеснение памяти ---
 
 def test_memory_evicts_inactive_sessions():
     store = MemoryStore(max_sessions=2, ttl_seconds=3600)
@@ -217,7 +217,7 @@ def test_memory_evicts_inactive_sessions():
     run(scenario())
 
 
-# --- O4 ---
+# --- неверный явный flight_id ---
 
 def test_unknown_explicit_flight_id_message(app, fake_llm):
     fake_llm.scripted_answers = [
