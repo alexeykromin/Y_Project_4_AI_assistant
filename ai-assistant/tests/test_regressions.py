@@ -236,3 +236,25 @@ def test_unknown_explicit_flight_id_message(app, fake_llm):
             assert "не найден" in answer.lower()
             assert "назовите номер" not in answer.lower()
     run(scenario())
+
+def test_rate_limit_status_label_exact(settings, fake_llm, booking_transport):
+    import httpx
+    from ai_assistant.app import create_app
+    from ai_assistant.booking import BookingClient
+
+    tight = create_app(
+        settings.model_copy(update={"rate_limit": "1/minute"}),
+        llm=fake_llm,
+        booking=BookingClient(base_url="http://booking-service:8671", timeout=5.0, transport=booking_transport),
+    )
+
+    async def scenario():
+        async with async_client(tight) as client:
+            await client.post("/chat", json=_payload("u", "s", "привет"))
+            r = await client.post("/chat", json=_payload("u", "s", "ещё"))
+            assert r.status_code == 429
+            body = (await client.get("/metrics")).text
+            assert "chat_rate_limit_rejected_total" in body
+            value = REGISTRY.get_sample_value("chat_rate_limit_rejected_total")
+            assert value is not None and value >= 1
+    run(scenario())

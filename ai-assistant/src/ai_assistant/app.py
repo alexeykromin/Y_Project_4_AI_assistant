@@ -114,6 +114,7 @@ def create_app(
         """
 
         request.state.error_category = "rate_limit"
+        metrics.record_rate_limit_rejection()
         retry_after = settings.rate_limit_retry_after_seconds
         return JSONResponse(
             status_code=429,
@@ -298,7 +299,7 @@ def create_app(
 
     from prometheus_fastapi_instrumentator import Instrumentator
 
-    Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
+    Instrumentator(excluded_handlers=["/metrics"], should_group_status_codes=False).instrument(app).expose(
         app, endpoint="/metrics", include_in_schema=False
     )
 

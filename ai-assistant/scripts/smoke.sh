@@ -63,7 +63,7 @@ ok "429 + Retry-After"
 
 # метрики
 M=$(curl -s localhost:8000/metrics)
-for m in ai_request_latency_seconds_count llm_token_usage_total agent_tool_calls_total booking_service_errors_total; do
+for m in ai_request_latency_seconds_count llm_token_usage_total agent_tool_calls_total booking_service_errors_total chat_rate_limit_rejected_total; do
   echo "$M" | grep -q "^$m" || fail "нет метрики $m"
 done
 echo "$M" | grep -q 'handler="/metrics"' && fail "/metrics наблюдается"

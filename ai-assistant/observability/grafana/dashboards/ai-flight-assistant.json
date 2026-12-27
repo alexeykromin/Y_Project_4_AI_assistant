@@ -144,7 +144,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(http_requests_total{status=\"429\"}[5m]))",
+          "expr": "sum(increase(chat_rate_limit_rejected_total[5m]))",
           "legendFormat": "429 за 5 минут (шт.)",
           "refId": "B"
         }

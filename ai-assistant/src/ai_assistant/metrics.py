@@ -38,6 +38,15 @@ booking_service_errors_total = Counter(
 )
 
 
+chat_rate_limit_rejected_total = Counter(
+    "chat_rate_limit_rejected_total",
+    "Запросы /chat, отклонённые ограничением частоты",
+)
+
+def record_rate_limit_rejection() -> None:
+    """Учитывает отказ лимита (429) до обращения к агенту и LLM."""
+    chat_rate_limit_rejected_total.inc()
+
 def record_tool_call(tool: str) -> None:
     """Учитывает вызов инструмента агента."""
 
@@ -63,6 +72,7 @@ def reset_metrics() -> None:
         llm_token_usage_total,
         agent_tool_calls_total,
         booking_service_errors_total,
+        chat_rate_limit_rejected_total,
     ):
         children = getattr(counter, "_metrics", {})
         for child in list(children.values()):
