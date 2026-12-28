@@ -114,13 +114,15 @@ curl -s http://localhost:8000/chat -H 'Content-Type: application/json' -d '{
 
 ## Метрики и панели Grafana
 
-ИИ-сервис публикует стандартные HTTP-метрики (`http_requests_total`, `http_request_duration_seconds_*`) и собственные: `ai_request_latency_seconds{endpoint}` (Histogram), `llm_token_usage_total{model,endpoint}` (Counter), `agent_tool_calls_total{tool}` (Counter), `booking_service_errors_total{error_type}` (Counter). Дашборд «AI Flight Assistant — Observability» подключается provisioning-ом.
+ИИ-сервис публикует стандартные HTTP-метрики (`http_requests_total`, `http_request_duration_seconds_*`) и собственные: `ai_request_latency_seconds{endpoint}` (Histogram), `llm_token_usage_total{model,endpoint}` (Counter), `agent_tool_calls_total{tool}` (Counter), `booking_service_errors_total{error_type}` (Counter), `chat_rate_limit_rejected_total` (Counter). Дашборд «AI Flight Assistant — Observability» подключается provisioning-ом.
 
-1. **«Нагрузка: запросы в секунду по эндпоинтам и отклонения лимитом»** — `rate(http_requests_total)` с группировкой по `handler` плюс отдельная серия `increase(chat_rate_limit_rejected_total[5m])` (собственный счётчик отказов лимита) — количество отклонений лимитом именно за окно. Показывает, какие эндпоинты получают больше трафика; рост серии 429 — сигнал, что лимит `/chat` слишком строгий или клиенты ретраят.
+Окна `increase`-запросов дашборда равны шагу графика (`$__rate_interval`), поэтому сумма ряда в легенде — это итог за выбранный период и не зависит от шага. В частности, отклонения лимитом (429) считаются за выбранный период, а не за фиксированные 5 минут.
+
+1. **«Нагрузка: запросы в секунду по эндпоинтам и отклонения лимитом»** — `rate(http_requests_total)` с группировкой по `handler` плюс отдельная серия `increase(chat_rate_limit_rejected_total[$__rate_interval])` (собственный счётчик отказов лимита) — количество отклонений лимитом за выбранный период. Показывает, какие эндпоинты получают больше трафика; рост серии 429 — сигнал, что лимит `/chat` слишком строгий или клиенты ретраят.
 2. **«Время ответа: p95 и самые долгие запросы по эндпоинтам»** — `histogram_quantile(0.95, rate(http_request_duration_seconds_bucket))` по `handler` плюс общий p95. Сравнение рядов отвечает, какие эндпоинты медленнее; отрыв p95 `/chat` от других — признак деградации LLM или сервиса бронирований.
 3. **«Доля ошибок 4xx/5xx и ошибки сервиса бронирований по типам»** — доли `status=~"4.."` и `status=~"5.."` от всех запросов плюс `rate(booking_service_errors_total)` с разбивкой по `error_type`. Доля 5xx растёт — смотрим правую ось: какой именно тип ошибок бронирования доминирует (timeout, connection_error, http_5xx, conflict…).
-4. **«Расход токенов LLM за период, по моделям»** — `increase(llm_token_usage_total[5m])` по `model`. Отвечает, сколько токенов израсходовано за выбранный период и на какие модели; `increase` вместо накопленного значения гарантирует, что панель показывает расход за окно, а не счётчик с запуска.
-5. **«Вызовы инструментов агента за период»** — `increase(agent_tool_calls_total[5m])` по `tool`. Отвечает, какие инструменты агент вызывает чаще всего; сдвиг доли `create_booking`/`cancel_booking` означает переход пользователей от поиска к управлению бронированиями.
+4. **«Расход токенов LLM за период, по моделям»** — `increase(llm_token_usage_total[$__rate_interval])` по `model`. Отвечает, сколько токенов израсходовано за выбранный период и на какие модели; `increase` вместо накопленного значения гарантирует, что панель показывает расход за окно, а не счётчик с запуска.
+5. **«Вызовы инструментов агента за период»** — `increase(agent_tool_calls_total[$__rate_interval])` по `tool`. Отвечает, какие инструменты агент вызывает чаще всего; сдвиг доли `create_booking`/`cancel_booking` означает переход пользователей от поиска к управлению бронированиями.
 
 ## Структура репозитория
 

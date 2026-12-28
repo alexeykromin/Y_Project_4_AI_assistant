@@ -10,11 +10,11 @@ LLM превращает сообщение пользователя и конт
 import json
 from dataclasses import dataclass
 
-from ai_assistant.llm.base import LLMError, LLMResult
+from ai_assistant.llm.base import LLMError, LLMResult, LLMUsage
 from ai_assistant.llm.client import LLMClient
 
 SYSTEM_PROMPT = """\
-Вы — слот-экстрактор диалогового ассистента по авиаперелётам.
+Ты — слот-экстрактор диалогового ассистента по авиаперелётам.
 Ваша единственная задача — разобрать последнее сообщение пользователя \
 и вернуть строго JSON-объект slots без какого-либо сопроводительного текста.
 
@@ -56,7 +56,21 @@ INTENTS = (
 
 
 class NLUError(Exception):
-    """Модель вернула ответ, который не удалось разобрать."""
+    """Модель вернула ответ, который не удалось разобрать.
+
+    usages — расход токенов всех обращений к модели, включая неудачные
+    попытки; движок переносит его в AgentOutcome, чтобы токены не
+    терялись при ошибке.
+    """
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        usages: list[LLMUsage] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.usages: list[LLMUsage] = list(usages or [])
 
 
 @dataclass(slots=True)
@@ -198,32 +212,39 @@ async def run_nlu(
         },
     ]
     results: list[LLMResult] = []
-    result = await llm.chat(
-        messages, endpoint=endpoint, response_format={"type": "json_object"}
-    )
-    results.append(result)
     try:
-        slots = parse_slots(result.content)
-    except NLUError as first_error:
-        retry_messages = [
-            *messages,
-            {
-                "role": "assistant",
-                "content": result.content,
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Предыдущий ответ не удалось разобрать: {first_error}. "
-                    "Верните JSON строго по схеме."
-                ),
-            },
-        ]
         result = await llm.chat(
-            retry_messages,
-            endpoint=endpoint,
-            response_format={"type": "json_object"},
+            messages, endpoint=endpoint, response_format={"type": "json_object"}
         )
         results.append(result)
-        slots = parse_slots(result.content)
-    return slots, results
+        try:
+            slots = parse_slots(result.content)
+        except NLUError as first_error:
+            retry_messages = [
+                *messages,
+                {
+                    "role": "assistant",
+                    "content": result.content,
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Предыдущий ответ не удалось разобрать: {first_error}. "
+                        "Верните JSON строго по схеме."
+                    ),
+                },
+            ]
+            result = await llm.chat(
+                retry_messages,
+                endpoint=endpoint,
+                response_format={"type": "json_object"},
+            )
+            results.append(result)
+            slots = parse_slots(result.content)
+        return slots, results
+    except Exception as exc:
+        # Расход уже выполненных обращений не должен теряться вместе
+        # с ошибкой: движок учтёт его в метрике и логе.
+        exc.usages = [item.usage for item in results]
+        exc.model = results[-1].model if results else None
+        raise

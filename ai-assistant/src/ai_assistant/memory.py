@@ -50,6 +50,8 @@ class SessionState:
 
     messages: list[dict[str, str]] = field(default_factory=list)
     last_flights: list[dict] = field(default_factory=list)
+    last_bookings: list[str] = field(default_factory=list)
+    last_search: dict = field(default_factory=dict)
     pending_slots: dict = field(default_factory=dict)
 
 
@@ -203,6 +205,80 @@ class MemoryStore:
             self._touch(key)
             self._evict()
             return list(state.last_flights)
+
+    async def set_last_bookings(
+        self, user_id: str, session_id: str, booking_ids: list[str]
+    ) -> None:
+        """Запоминает пронумерованный список бронирований последнего показа.
+
+        Номера в последующем «отмени 2» резолвятся именно по этому
+        списку, а не по текущему списку активных бронирований.
+        """
+
+        key = (user_id, session_id)
+        async with self._lock:
+            if self._is_expired(key):
+                self._drop(key)
+            state = self._sessions.get(key)
+            if state is None:
+                state = SessionState()
+                self._sessions[key] = state
+            state.last_bookings = list(booking_ids)
+            self._touch(key)
+            self._evict()
+
+    async def get_last_bookings(
+        self, user_id: str, session_id: str
+    ) -> list[str]:
+        """Возвращает booking_id последнего показа в порядке нумерации."""
+
+        key = (user_id, session_id)
+        async with self._lock:
+            if self._is_expired(key):
+                self._drop(key)
+            state = self._sessions.get(key)
+            if state is None:
+                return []
+            self._touch(key)
+            self._evict()
+            return list(state.last_bookings)
+
+    async def set_last_search(
+        self, user_id: str, session_id: str, params: dict
+    ) -> None:
+        """Запоминает параметры последнего поиска (маршрут и дата).
+
+        По ним определяет, изменились ли условия при следующем «забронируй
+        cheapest ...»: новые город или дата требуют повторного поиска.
+        """
+
+        key = (user_id, session_id)
+        async with self._lock:
+            if self._is_expired(key):
+                self._drop(key)
+            state = self._sessions.get(key)
+            if state is None:
+                state = SessionState()
+                self._sessions[key] = state
+            state.last_search = dict(params)
+            self._touch(key)
+            self._evict()
+
+    async def get_last_search(
+        self, user_id: str, session_id: str
+    ) -> dict:
+        """Возвращает параметры последнего поиска (может быть пустым)."""
+
+        key = (user_id, session_id)
+        async with self._lock:
+            if self._is_expired(key):
+                self._drop(key)
+            state = self._sessions.get(key)
+            if state is None:
+                return {}
+            self._touch(key)
+            self._evict()
+            return dict(state.last_search)
 
     async def set_pending_slots(
         self, user_id: str, session_id: str, slots: dict
