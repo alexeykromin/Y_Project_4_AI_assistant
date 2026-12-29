@@ -60,7 +60,7 @@ docker compose up --build
 ### Консольный клиент
 
 ```bash
-uv run --project ~/Y/agent-cli ai-flight-chat http://localhost:8000
+uv run --project ~/../agent-cli ai-flight-chat http://localhost:8000
 ```
 
 Клиент создаёт `user_id` и `session_id`, отправляет каждое сообщение в `POST /chat` и печатает ответ агента; контекст сохраняется, пока работает клиент. Выход — `/exit`.
@@ -71,7 +71,7 @@ uv run --project ~/Y/agent-cli ai-flight-chat http://localhost:8000
 uv run pytest
 ```
 
-35 тестов покрывают все сценарии проекта (список ниже); обращения к реальному LLM нет — используется заглушка с предсказуемыми ответами и MockTransport для сервиса бронирований. Тесты синхронные: async-сценарии выполняются через `asyncio.run(...)`, поэтому `pytest-asyncio` и `dirty-equals` не нужны. Проект не имеет build-system (hatchling убран ): код импортируется из `src/` через `pythonpath` в pytest и `PYTHONPATH=/app/src` в контейнере.
+44 теста покрывают все сценарии проекта (список ниже); обращения к реальному LLM нет — используется заглушка с предсказуемыми ответами и MockTransport для сервиса бронирований. Тесты синхронные: async-сценарии выполняются через `asyncio.run(...)`, поэтому `pytest-asyncio` и `dirty-equals` не нужны. Проект не имеет build-system (hatchling убран ): код импортируется из `src/` через `pythonpath` в pytest и `PYTHONPATH=/app/src` в контейнере.
 
 ## Примеры запросов к POST /chat
 
@@ -138,7 +138,7 @@ ai-assistant/
 │   ├── llm/                    # LLMClient, заглушка для тестов
 │   ├── app.py, main.py         # FastAPI, точка входа uvicorn
 │   ├── booking.py, memory.py, settings.py, jsonlog.py, metrics.py
-├── tests/                      # 36 тестов всех сценариев
+├── tests/                      # 44 теста всех сценариев
 └──  Dockerfile, docker-compose.yml, .env.example, README.md
 ```
 

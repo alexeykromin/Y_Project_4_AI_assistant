@@ -1,8 +1,3 @@
-"""Регрессионные тесты правок M1-M7, D1, O2-O4 (сначала красные).
-
-Стиль O6: синхронные тесты + asyncio.run, без pytest-asyncio.
-"""
-
 import asyncio
 import logging
 import re
@@ -130,7 +125,7 @@ def test_log_has_no_stack():
         import sys
         log_event(logger, "ERROR", "http_request_failed", exc_info=sys.exc_info(),
                   error_category="internal", error_message="кратко")
-    # после M4/O5 стек не попадает в запись
+
     import io
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)

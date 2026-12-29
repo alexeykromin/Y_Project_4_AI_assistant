@@ -78,15 +78,28 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "429 за 5 минут (шт.)"
+              "options": "429 за период (шт.)"
             },
             "properties": [
               {
-                "id": "color",
-                "value": {
-                  "fixedColor": "red",
-                  "mode": "fixed"
-                }
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "429, шт"
+              },
+              {
+                "id": "custom.axisSoftMin",
+                "value": 0
+              },
+              {
+                "id": "custom.axisSoftMax",
+                "value": 5
               },
               {
                 "id": "custom.drawStyle",
@@ -95,14 +108,6 @@
               {
                 "id": "custom.fillOpacity",
                 "value": 60
-              },
-              {
-                "id": "unit",
-                "value": "short"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
               }
             ]
           }
@@ -118,7 +123,8 @@
       "options": {
         "legend": {
           "calcs": [
-            "mean"
+            "mean",
+            "sum"
           ],
           "displayMode": "table",
           "placement": "bottom",
@@ -135,7 +141,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (handler) (rate(http_requests_total[1m]))",
+          "expr": "sum by (handler) (rate(http_requests_total[$__rate_interval]))",
           "legendFormat": "{{handler}}",
           "refId": "A"
         },
@@ -144,8 +150,8 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(chat_rate_limit_rejected_total[5m]))",
-          "legendFormat": "429 за 5 минут (шт.)",
+          "expr": "sum(increase(chat_rate_limit_rejected_total[$__rate_interval]))",
+          "legendFormat": "429 за период (шт.)",
           "refId": "B"
         }
       ],
@@ -237,7 +243,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, handler) (rate(http_request_duration_seconds_bucket{handler=~\"$endpoints\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, handler) (rate(http_request_duration_seconds_bucket{handler=~\"$endpoints\"}[$__rate_interval])))",
           "legendFormat": "p95 {{handler}}",
           "refId": "A"
         },
@@ -246,7 +252,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "p95 все эндпоинты",
           "refId": "B"
         },
@@ -255,7 +261,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "p99 все эндпоинты",
           "refId": "C"
         }
@@ -322,23 +328,36 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/Ошибок за 5 мин:.*/"
+              "options": "^Ошибок"
             },
             "properties": [
               {
-                "id": "color",
-                "value": {
-                  "fixedColor": "purple",
-                  "mode": "fixed"
-                }
-              },
-              {
                 "id": "unit",
-                "value": "ops"
+                "value": "short"
               },
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "ошибки, шт"
+              },
+              {
+                "id": "custom.axisSoftMin",
+                "value": 0
+              },
+              {
+                "id": "custom.axisSoftMax",
+                "value": 5
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 60
               }
             ]
           }
@@ -354,7 +373,8 @@
       "options": {
         "legend": {
           "calcs": [
-            "mean"
+            "mean",
+            "sum"
           ],
           "displayMode": "table",
           "placement": "bottom",
@@ -371,7 +391,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate(http_requests_total{status=~\"4..\"}[5m])) / sum(rate(http_requests_total[5m]))",
+          "expr": "sum(rate(http_requests_total{status=~\"4..\"}[$__rate_interval])) / sum(rate(http_requests_total[$__rate_interval]))",
           "legendFormat": "Доля 4xx",
           "refId": "A"
         },
@@ -380,7 +400,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))",
+          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[$__rate_interval])) / sum(rate(http_requests_total[$__rate_interval]))",
           "legendFormat": "Доля 5xx",
           "refId": "B"
         },
@@ -389,14 +409,14 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (error_type) (increase(booking_service_errors_total[5m]))",
-          "legendFormat": "Ошибок за 5 мин: {{error_type}}",
+          "expr": "sum by (error_type) (increase(booking_service_errors_total[$__rate_interval]))",
+          "legendFormat": "Ошибок за период: {{error_type}}",
           "refId": "C"
         }
       ],
       "title": "3. Доля ошибок 4xx/5xx и ошибки сервиса бронирований по типам",
       "type": "timeseries",
-      "description": "Доля ответов 4xx и 5xx от общего числа HTTP-запросов (правая ось — ошибки/сек). Разбивка по error_type показывает, какие ошибки внутреннего сервиса возникают: not_found, conflict, validation, timeout, connection_error, http_5xx."
+      "description": "Доля ответов 4xx и 5xx от общего числа HTTP-запросов (правая ось — ошибки бронирования за период, шт.). Разбивка по error_type показывает, какие ошибки внутреннего сервиса возникают: not_found, conflict, validation, timeout, connection_error, http_5xx."
     },
     {
       "datasource": {
@@ -481,14 +501,14 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (model) (increase(llm_token_usage_total[5m]))",
+          "expr": "sum by (model) (increase(llm_token_usage_total[$__rate_interval]))",
           "legendFormat": "{{model}}",
           "refId": "A"
         }
       ],
       "title": "4. Расход токенов LLM за период, по моделям",
       "type": "timeseries",
-      "description": "increase(...[5m]) считает токены именно за окно, а не накопленный с запуска счётчик. Разбивка по model отличает расход разных моделей (например, glm-4.5 и fake-model в тестовом режиме)."
+      "description": "increase(...[$__rate_interval]) считает токены за окно, равное шагу графика, поэтому сумма ряда за период не зависит от шага. Разбивка по model отличает расход разных моделей (например, glm-4.5 и fake-model в тестовом режиме)."
     },
     {
       "datasource": {
@@ -542,7 +562,7 @@
               }
             ]
           },
-          "unit": "ops"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -573,7 +593,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (tool) (increase(agent_tool_calls_total[5m]))",
+          "expr": "sum by (tool) (increase(agent_tool_calls_total[$__rate_interval]))",
           "legendFormat": "{{tool}}",
           "refId": "A"
         }
