@@ -39,7 +39,6 @@ FALLBACK_ANSWER = (
     "Скажите, откуда, куда и когда планируете лететь — например: "
     "«найди прямой рейс из Москвы в Казань на 10 октября»."
 )
-
 DATA_RANGE_HINT = "даты перелётов доступны с 10 октября по 8 ноября 2026 года"
 
 
@@ -61,16 +60,23 @@ class AgentOutcome:
 
 @dataclass(slots=True)
 class SearchResult:
-    """Результат подготовки поиска: ответ и рейсы в порядке показа."""
+    """Результат подготовки поиска: ответ и рейсы в порядке показа.
+
+    constraints — действовавшие при поиске ограничения (бюджет и
+    «только прямые» с учётом предпочтений); запоминаются вместе со
+    списком, чтобы последующее «забронируй самый дешёвый» выбирало
+    из подходящих рейсов показанного списка, а не из всех.
+    Значения tri-state: True/False — явное условие, None — не задано.
+    """
 
     answer: str
     display: list[dict] = field(default_factory=list)
     ready: bool = False
+    constraints: dict = field(default_factory=dict)
 
 
 def error_category(exc: Exception | None) -> str:
     """Возвращает категорию ошибки из фиксированного набора."""
-
     if exc is None:
         return ""
     if isinstance(exc, (BookingError, BookingServiceUnavailable)):
@@ -82,7 +88,6 @@ def error_category(exc: Exception | None) -> str:
 
 def _slots_to_context(slots: Slots) -> dict:
     """Компактное описание слотов для контекста следующего сообщения."""
-
     return {
         "intent": slots.intent,
         "origin": {"city": slots.origin_city, "code": slots.origin_code},
@@ -98,12 +103,23 @@ def _slots_to_context(slots: Slots) -> dict:
 
 def _join_and(parts: list[str]) -> str:
     """Соединяет части перечисления: «a», «a и b», «a, b и c»."""
-
     if not parts:
         return ""
     if len(parts) == 1:
         return parts[0]
     return ", ".join(parts[:-1]) + " и " + parts[-1]
+
+
+def _first_not_none(*values: object) -> object:
+    """Первое заданное значение (не None) из перечисленных.
+
+    False — заданное значение (явное снятие фильтра), поэтому
+    цепочка приоритетов на нём останавливается.
+    """
+    for value in values:
+        if value is not None:
+            return value
+    return None
 
 
 class FlightAgent:
@@ -119,7 +135,6 @@ class FlightAgent:
 
     async def _airports_list(self, tools: list[str]) -> list[dict]:
         """Список аэропортов; справочник кешируется на время жизни агента."""
-
         if self._airports is None:
             tools.append("list_airports")
             self._airports = await self.booking.get_airports()
@@ -133,7 +148,6 @@ class FlightAgent:
         Возвращает (подходящие аэропорты, текст ошибки). Пустой список
         без ошибки означает, что пункт вообще не указан.
         """
-
         if side == "origin":
             code, city, name = (
                 slots.origin_code,
@@ -189,7 +203,6 @@ class FlightAgent:
         вызовы инструментов и запись истории выполняются атомарно.
         Разные сессии обрабатываются параллельно.
         """
-
         async with self.store.session_lock(user_id, session_id):
             return await self._handle_turn(
                 user_id, session_id, message, endpoint=endpoint
@@ -204,7 +217,6 @@ class FlightAgent:
         endpoint: str = "/chat",
     ) -> AgentOutcome:
         """Тело одного хода; вызывается под блокировкой сессии."""
-
         tools: list[str] = []
         usages: list[LLMUsage] = []
         model: str | None = None
@@ -326,14 +338,13 @@ class FlightAgent:
         self, user_id: str, session_id: str, slots: Slots, tools: list[str]
     ) -> tuple[str, str | None]:
         """Поиск рейсов с учётом предпочтений; запоминает список для брони."""
-
         result = await self._search_core(user_id, slots, tools)
         if result.ready:
             await self.store.set_last_flights(
                 user_id, session_id, result.display
             )
             await self.store.set_last_search(
-                user_id, session_id, self._search_params(slots)
+                user_id, session_id, self._search_params(slots, result)
             )
         return result.answer, None
 
@@ -346,12 +357,10 @@ class FlightAgent:
         выполняется заново: «забронируй самый дешёвый в Сочи на 11 октября»
         не должен бронировать рейс из старого списка Москва—Казань.
         """
-
         last = await self.store.get_last_flights(user_id, session_id)
         last_search = await self.store.get_last_search(user_id, session_id)
         merged = self._merge_search_slots(slots, last_search)
         need_search = self._needs_new_search(slots, last_search)
-
         if not last or need_search:
             has_route = (
                 merged.origin_city is not None
@@ -369,8 +378,9 @@ class FlightAgent:
                     await self.store.set_last_flights(
                         user_id, session_id, last
                     )
+                    last_search = self._search_params(merged, result)
                     await self.store.set_last_search(
-                        user_id, session_id, self._search_params(merged)
+                        user_id, session_id, last_search
                     )
                 else:
                     return result.answer, None
@@ -382,16 +392,23 @@ class FlightAgent:
                 )
 
         prefs = await self.store.get_preferences(user_id)
+        # Приоритет ограничений: явные условия текущего сообщения →
+        # условия последнего показанного списка → сохранённые
+        # предпочтения. Так «забронируй самый дешёвый» после поиска
+        # прямых рейсов выбирает из подходящих (прямых), а не из всех;
+        # явное «пересадки тоже ок» в поиске или сообщении снимает
+        # фильтр даже при сохранённом предпочтении прямых.
+        last_constraints = (last_search or {}).get("constraints") or {}
         constraints = {
-            "max_budget": (
-                slots.max_budget
-                if slots.max_budget is not None
-                else prefs.max_budget
+            "max_budget": _first_not_none(
+                slots.max_budget,
+                last_constraints.get("max_budget"),
+                prefs.max_budget,
             ),
-            "direct_only": (
-                slots.direct_only
-                if slots.direct_only is not None
-                else prefs.direct_only
+            "direct_only": _first_not_none(
+                slots.direct_only,
+                last_constraints.get("direct_only"),
+                prefs.direct_only,
             )
             or None,
         }
@@ -421,7 +438,6 @@ class FlightAgent:
         booking = await self.booking.create_booking(
             user_id, selected["flight_id"]
         )
-
         violations = preference_violations(selected, constraints)
         answer = (
             f"Готово, бронирование создано: {booking['booking_id']}.\n"
@@ -447,7 +463,6 @@ class FlightAgent:
         последующий выбор номера в cancel резолвится по нему, а не по
         текущему списку активных бронирований.
         """
-
         tools.append("list_bookings")
         bookings = await self.booking.list_bookings(user_id)
         if not bookings:
@@ -459,7 +474,6 @@ class FlightAgent:
 
     def _bookings_list_lines(self, bookings: list[dict]) -> list[str]:
         """Строки пронумерованного списка бронирований (в порядке показа)."""
-
         lines = ["Ваши бронирования:", ""]
         for index, booking in enumerate(bookings, start=1):
             lines.append(f"{index}. {format_booking_line(booking)}")
@@ -475,7 +489,6 @@ class FlightAgent:
         сначала получает и отображает его тем же кодом, что и
         list_bookings, а затем применяет выбранный номер.
         """
-
         tools.append("list_bookings")
         bookings = await self.booking.list_bookings(user_id)
         if not bookings:
@@ -574,7 +587,6 @@ class FlightAgent:
         self, user_id: str, booking_id: str, confirmed: bool, tools: list[str]
     ) -> str:
         """Завершает отложенную отмену после ответа «да»/«нет»."""
-
         if not confirmed:
             return "Хорошо, оставляю бронирование активным."
         tools.append("list_bookings")
@@ -592,7 +604,6 @@ class FlightAgent:
         self, user_id: str, booking: dict, tools: list[str]
     ) -> str:
         """Отменяет бронирование и возвращает сообщение о результате."""
-
         tools.append("cancel_booking")
         await self.booking.cancel_booking(booking["booking_id"], user_id)
         return (
@@ -604,7 +615,6 @@ class FlightAgent:
         self, user_id: str, slots: Slots
     ) -> str:
         """Сохраняет предпочтения пользователя между сессиями."""
-
         updates: dict[str, object] = {}
         parts: list[str] = []
         if slots.direct_only is not None:
@@ -635,7 +645,6 @@ class FlightAgent:
         Возвращает готовый ответ и рейсы в порядке показа (подходящие
         сначала, затем остальные с пометками о несоответствии).
         """
-
         origins, origin_error = await self._resolve_location(
             "origin", slots, tools
         )
@@ -646,7 +655,6 @@ class FlightAgent:
         )
         if dest_error:
             return SearchResult(dest_error)
-
         missing = []
         if not origins:
             missing.append("город отправления")
@@ -690,12 +698,15 @@ class FlightAgent:
             if slots.direct_only is not None
             else prefs.direct_only
         )
+        # Tri-state: False — явное снятие фильтра, сохраняется как есть,
+        # чтобы приоритет «условия показанного списка» не докатывался
+        # до сохранённых предпочтений. Для preference_violations False
+        # равнозначен отсутствию фильтра (проверка truthiness).
         constraints = {
             "max_budget": effective_budget,
-            "direct_only": effective_direct if effective_direct else None,
+            "direct_only": effective_direct,
         }
         flights.sort(key=lambda f: (f.get("price", 0), f.get("departure_at", "")))
-
         matching_ids = {
             f["flight_id"] for f in flights if not preference_violations(f, constraints)
         }
@@ -707,7 +718,6 @@ class FlightAgent:
         )
         lines: list[str] = [title, ""]
         display: list[dict] = []
-
         if matching:
             for index, flight in enumerate(matching, start=1):
                 lines.append(format_flight_line(index, flight))
@@ -747,13 +757,14 @@ class FlightAgent:
                 f"{format_price(cheapest['price'])}."
             )
 
-        return SearchResult("\n".join(lines), display, ready=True)
+        return SearchResult(
+            "\n".join(lines), display, ready=True, constraints=constraints
+        )
 
     # --- Вспомогательные ---
 
     def _route_label(self, slots: Slots) -> str:
         """Читаемое название маршрута: город или код."""
-
         origin = (
             slots.origin_city
             or slots.origin_code
@@ -768,9 +779,13 @@ class FlightAgent:
         )
         return f"{origin} → {destination}"
 
-    def _search_params(self, slots: Slots) -> dict:
-        """Параметры поиска, которые запоминаются для сравнения."""
+    def _search_params(self, slots: Slots, result: SearchResult) -> dict:
+        """Параметры поиска, которые запоминаются для сравнения.
 
+        Кроме маршрута и даты запоминаются действовавшие ограничения —
+        по ним «самый дешёвый» в следующем сообщении выбирает из
+        подходящих рейсов показанного списка.
+        """
         return {
             "origin_city": slots.origin_city,
             "origin_code": slots.origin_code,
@@ -779,6 +794,7 @@ class FlightAgent:
             "destination_code": slots.destination_code,
             "destination_airport_name": slots.destination_airport_name,
             "date": slots.date,
+            "constraints": result.constraints,
         }
 
     def _merge_search_slots(
@@ -790,7 +806,6 @@ class FlightAgent:
         берётся из предыдущего поиска — иначе повторный поиск не сможет
         построить маршрут.
         """
-
         if not last_search:
             return slots
         return Slots(
@@ -825,7 +840,6 @@ class FlightAgent:
         Сравниваются только поля, которые пользователь назвал в текущем
         сообщении; незаданные поля не считаются изменением.
         """
-
         fields = (
             ("origin_city", slots.origin_city),
             ("origin_code", slots.origin_code),
@@ -846,7 +860,6 @@ class FlightAgent:
         self, flights: list[dict], constraints: dict
     ) -> str:
         """Честный ответ, когда после фильтра не осталось рейсов."""
-
         has_direct = any(flight.get("direct") for flight in flights)
         if constraints.get("direct_only") and not has_direct:
             lines = [
@@ -875,10 +888,10 @@ class FlightAgent:
         """Выбор рейса: номер, идентификатор или «самый дешёвый».
 
         Для «самого дешёвого» кандидаты сначала фильтруются по effective
-        direct и budget (слоты приоритетнее сохранённых предпочтений).
-        Если подходящих нет, возвращается NO_MATCHING_FLIGHT.
+        direct и budget (сообщение → условия показанного списка →
+        сохранённые предпочтения). Если подходящих нет, возвращается
+        NO_MATCHING_FLIGHT.
         """
-
         if slots.flight_choice:
             return slots.flight_choice
         if slots.flight_id:
@@ -913,7 +926,6 @@ class FlightAgent:
         awaiting_cancel_confirm: str | None,
     ) -> None:
         """Сохраняет историю и контекст после завершённого обмена."""
-
         await self.store.append_turn(user_id, session_id, message, answer)
         await self.store.set_pending_slots(
             user_id,
@@ -927,7 +939,6 @@ class FlightAgent:
 
 def validate_error_categories() -> None:
     """Проверяет, что используемые категории входят в фиксированный набор."""
-
     for category in ("booking_service", "llm_api", "internal"):
         if category not in CATALOG:
             raise RuntimeError(f"Неизвестная категория ошибки: {category}")
