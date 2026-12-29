@@ -344,3 +344,47 @@ def test_list_bookings_failure_counts_tool(app, fake_llm, transport_state):
             assert tool_calls == 1.0
 
     run(scenario())
+
+
+def test_book_cheapest_unqualified_keeps_search_constraints(
+    app, fake_llm, transport_state
+):
+    """«Самый дешёвый» без уточнений — из подходящих показанного списка."""
+    fake_llm.scripted_answers = [
+        nlu_json(intent="search",
+                 origin={"city": "Москва", "code": None, "airport_name": None},
+                 destination={"city": "Казань", "code": None, "airport_name": None},
+                 date="2026-10-10", direct_only=True),
+        nlu_json(intent="book", utterance="забронируй самый дешёвый"),
+    ]
+    async def scenario():
+        async with async_client(app) as client:
+            await client.post("/chat", json=_payload("Найди прямые рейсы из Москвы в Казань на 10 октября"))
+            book = await client.post("/chat", json=_payload("Забронируй самый дешёвый"))
+            assert book.status_code == 200
+            assert "DP-300" in book.json()["answer"]
+            booking = next(iter(transport_state["bookings"].values()))
+            assert booking["flight_id"] == "DP-300"
+    run(scenario())
+
+
+def test_book_cheapest_explicit_relaxation_overrides_search(
+    app, fake_llm, transport_state
+):
+    """Явное «пересадки тоже ок» снимает фильтр показанного списка."""
+    fake_llm.scripted_answers = [
+        nlu_json(intent="search",
+                 origin={"city": "Москва", "code": None, "airport_name": None},
+                 destination={"city": "Казань", "code": None, "airport_name": None},
+                 date="2026-10-10", direct_only=True),
+        nlu_json(intent="book", direct_only=False,
+                 utterance="забронируй самый дешёвый, пересадки тоже ок"),
+    ]
+    async def scenario():
+        async with async_client(app) as client:
+            await client.post("/chat", json=_payload("Найди прямые рейсы из Москвы в Казань на 10 октября"))
+            book = await client.post("/chat", json=_payload("Забронируй самый дешёвый, пересадки тоже ок"))
+            assert book.status_code == 200
+            booking = next(iter(transport_state["bookings"].values()))
+            assert booking["flight_id"] == "S7-210"
+    run(scenario())
