@@ -181,9 +181,13 @@ def create_app(
         duration_s = time.perf_counter() - start
         route = request.scope.get("route")
         route_path = getattr(route, "path", None) or request.url.path
-        metrics.ai_request_latency_seconds.labels(endpoint=route_path).observe(
-            duration_s
-        )
+        # Метка метрики — только шаблон маршрута: сырой путь неизвестного
+        # адреса создал бы новую серию гистограммы на каждый скан-запрос.
+        # В логе остаётся сырой путь — он нужен для диагностики.
+        metric_endpoint = getattr(route, "path", None) or "unmatched"
+        metrics.ai_request_latency_seconds.labels(
+            endpoint=metric_endpoint
+        ).observe(duration_s)
         status_code = response.status_code
         model = getattr(request.state, "model", None)
         tokens = getattr(request.state, "tokens", None)
@@ -299,8 +303,18 @@ def create_app(
 
     from prometheus_fastapi_instrumentator import Instrumentator
 
-    Instrumentator(excluded_handlers=["/metrics"], should_group_status_codes=False).instrument(app).expose(
-        app, endpoint="/metrics", include_in_schema=False
-    )
+    # Корзины латентности по handler — те же, что у собственной
+    # ai_request_latency_seconds. Дефолт instrumentator (0.1 / 0.5 / 1 с) не
+    # различает ни быстрые ответы (p95 читается как 95 мс при 2 мс), ни
+    # ответы медленнее секунды (реальная LLM): квантили упираются в потолок
+    # 1 с, и деградация модели на панели p95/p99 незаметна.
+    Instrumentator(
+        excluded_handlers=["/metrics"], should_group_status_codes=False
+    ).instrument(
+        app,
+        latency_lowr_buckets=(
+            0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
+        ),
+    ).expose(app, endpoint="/metrics", include_in_schema=False)
 
     return app

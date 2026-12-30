@@ -97,8 +97,13 @@ class LLMClient:
                 input_tokens=int(raw_usage.get("prompt_tokens", 0)),
                 output_tokens=int(raw_usage.get("completion_tokens", 0)),
             )
-        except (KeyError, ValueError, TypeError) as exc:
+        except (IndexError, KeyError, ValueError, TypeError) as exc:
+            # Пустые choices, отсутствие message/usage, не-JSON тело.
             raise LLMError("LLM API вернул неожиданный формат ответа") from exc
+        if not isinstance(content, str):
+            # content=null или список content-частей: разобрать как JSON
+            # слоты нельзя — это сбой внешней модели, а не внутренняя ошибка.
+            raise LLMError("LLM API вернул неожиданный формат ответа")
 
         return LLMResult(
             content=content,

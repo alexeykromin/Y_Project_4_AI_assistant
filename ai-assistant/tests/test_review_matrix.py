@@ -179,8 +179,8 @@ def test_transfers_only_cheapest_refuses_when_all_direct(
 ):
     """Пересадок на маршруте нет → честный отказ со списком, брони нет.
 
-    На main: transfers_only игнорируется, «самый дешёвый» = min(price)
-    по всем → молчаливая бронь прямого U6-1722 (дефект ревьюера).
+    Условие transfers_only действует и на «самый дешёвый»: прямого
+    U6-1722 нет среди подходящих, поэтому отказ, а не бронь.
     """
     _aer(transport_state)
     fake_llm.scripted_answers = [
@@ -277,7 +277,7 @@ def test_explicit_violating_choice_no_books_nothing(
 
 
 def test_book_choice_zero_gives_range_hint(app, fake_llm, transport_state):
-    """На main парсер режет 0 (_clean_int >= 1) → общее уточнение."""
+    """Явный номер 0 → подсказка диапазона, а не общий вопрос."""
     fake_llm.scripted_answers = [
         nlu_json(
             intent="search",

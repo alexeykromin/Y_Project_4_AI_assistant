@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Live-матрица проверок ревьюера (демо-режим LLM_FAKE_ENABLED=1).
+# Live-матрица проверок (демо-режим LLM_FAKE_ENABLED=1).
 # Запуск: bash scripts/review_matrix.sh 2>&1 | tee /tmp/matrix.log
 # Скрипт сам переходит в корень решения (ai-assistant) — можно звать откуда угодно.
 # Лимит /chat 5/мин на IP → паузы 70с между группами (~10 минут на прогон).
-# Ожидания в заголовках — ПОСЛЕ фиксов R6; что было до фикса — в комментариях.
+# Ожидаемый результат указан в заголовке каждой группы.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
@@ -38,42 +38,41 @@ chat() { # chat USER SESSION MESSAGE — код ответа + ответ аге
 }
 hdr() { sleep 70; printf '\n===== %s =====\n' "$1"; }
 
-printf '===== L0 предусловия =====\n'
+printf '===== Предусловия =====\n'
 curl -s -o /dev/null -w '/health: HTTP %{http_code}\n' localhost:8000/health
 docker compose ps --format '{{.Name}}: {{.Status}}'
 
-# ---------------------------------------------------------------- L1
-hdr "L1 смена направления: ждём AER, 11.10 (до фикса бронировался KZN)"
+# ---------------------------------------------------------------- смена направления
+hdr "Смена направления: ждём AER, 11.10"
 chat m1 s "Найди рейсы из SVO в KZN на 10 октября" >/dev/null
 chat m1 s "Забронируй самый дешёвый рейс из SVO в Сочи на 11 октября" | head -2
 
-# ---------------------------------------------------------------- L2
-hdr "L2 зеркало: смена отправления — ждём LED (до фикса оставался SVO)"
+# ---------------------------------------------------------------- смена отправления
+hdr "Смена отправления: ждём LED"
 chat m2 s "Найди рейсы из SVO в KZN на 10 октября" >/dev/null
 chat m2 s "Забронируй самый дешёвый рейс из Санкт-Петербурга в Казань на 11 октября" | head -2
 
-# ---------------------------------------------------------------- L3
-hdr "L3 только с пересадкой: ждём пометки прямых + отказ, bookings=[]"
+# ---------------------------------------------------------------- только с пересадкой
+hdr "Только с пересадкой: ждём пометки прямых + отказ, bookings=[]"
 chat m3 s "Найди рейсы из SVO в AER на 11 октября только с пересадкой" | head -6
 chat m3 s "Забронируй самый дешёвый с пересадкой" | head -3
 curl -s "$BOOK/users/m3/bookings" | jq -c '[.[] | {id: .booking_id, flight: .flight_id}]'
-# до фикса: [{"id":"booking-00X","flight":"U6-1722"}] — молчаливая бронь прямого
 
-# ------------------------------------------------------- L5 + L8 (часть 1)
-hdr "L5 ноль + L8 дубль брони: ждём «от 1 до N», успех, доменный отказ"
+# ------------------------------------------------------- ноль и дубль брони
+hdr "Ноль и дубль брони: ждём «от 1 до N», успех, доменный отказ"
 CB=$(mt agent_tool_calls_total 'tool="create_booking"')
 CF=$(mt booking_service_errors_total 'error_type="conflict"')
 chat m4 s "Найди рейсы из Москвы в Казань на 10 октября" >/dev/null
-chat m4 s "Забронируй 0" | head -1        # до фикса: общее «Какой рейс забронировать?»
+chat m4 s "Забронируй 0" | head -1
 chat m4 s "Забронируй 1" | head -1        # успех
 chat m4 s "Забронируй 1" | head -1        # дубль → «Не получилось…», HTTP 200
 
-# ------------------------------------------------------- L8 (часть 2)
-hdr "L8 отмена и повторная бронь: место вернулось → успех"
+# ------------------------------------------------- отмена и повторная бронь
+hdr "Отмена и повторная бронь: место вернулось → успех"
 BID=$(curl -s "$BOOK/users/m4/bookings" \
   | jq -r '[.[] | select(.status=="confirmed")][0].booking_id')
 if [ -z "$BID" ] || [ "$BID" = "null" ]; then
-  echo "SKIP L8: у m4 нет активной брони — проверь, что группа не упёрлась в лимит"
+  echo "SKIP: у m4 нет активной брони — проверь, что предыдущая группа не упёрлась в лимит"
 else
   chat m4 s "Отмени бронирование $BID" | head -1
   chat m4 s "Забронируй 1" | head -1
@@ -81,8 +80,8 @@ fi
 echo "create_booking: $CB -> $(mt agent_tool_calls_total 'tool="create_booking"')  (ждём +3)"
 echo "conflict:       $CF -> $(mt booking_service_errors_total 'error_type="conflict"')  (ждём +1)"
 
-# ------------------------------------------------------- L6 (часть 1)
-hdr "L6 нумерация: 3 брони → отмена первой по ID"
+# --------------------------------------------------------------- нумерация
+hdr "Нумерация (часть 1): 3 брони → отмена первой по ID"
 chat m5 s "Найди рейсы из Москвы в Казань на 10 октября" >/dev/null
 chat m5 s "Забронируй 1" | head -1
 chat m5 s "Забронируй 2" | head -1
@@ -90,14 +89,13 @@ chat m5 s "Забронируй 3" | head -1
 B1=$(curl -s "$BOOK/users/m5/bookings" | jq -r '.[0].booking_id')
 chat m5 s "Отмени бронирование $B1" | head -1
 
-# ------------------------------------------------------- L6 (часть 2)
-hdr "L6 список → «отмени 2» → повтор «отмени 2» (позиции не переезжают)"
+hdr "Нумерация (часть 2): список → «отмени 2» → повтор «отмени 2» (позиции не переезжают)"
 chat m5 s "Покажи мои бронирования"
 chat m5 s "Отмени бронирование 2" | head -1   # вторая отображённая
 chat m5 s "Отмени бронирование 2" | head -1   # «Бронирование 2 (…) уже отменено»
 
-# ---------------------------------------------------------------- L9
-hdr "L9 недоступность booking: HTTP 502, растут ОБА счётчика (connection_error)"
+# -------------------------------------------------- недоступность booking
+hdr "Недоступность booking: HTTP 502, растут ОБА счётчика (connection_error)"
 TB=$(mt agent_tool_calls_total 'tool="list_bookings"')
 EB=$(mt booking_service_errors_total)
 docker compose stop booking-service >/dev/null
@@ -116,19 +114,19 @@ for E in conflict timeout connection_error http_5xx not_found validation; do
   printf '  %-17s %s\n' "$E" "$(mt booking_service_errors_total "error_type=\"$E\"")"
 done
 
-# ---------------------------------------------------------------- L10
-hdr "L10 лимит: 5×200 → 429, Retry-After: 30"
-R0=$(mt chat_rate_limit_rejected_total)
+# ------------------------------------------------------------------- лимит
+hdr "Лимит: 5×200 → 429, Retry-After: 30"
+REJ0=$(mt chat_rate_limit_rejected_total)
 for i in 1 2 3 4 5 6; do
   curl -s -o /dev/null -w '%{http_code} ' "$CHAT" -H 'Content-Type: application/json' \
     -d '{"user_id":"m7","session_id":"s","message":"привет"}'
 done; echo
 curl -s -D - -o /dev/null "$CHAT" -H 'Content-Type: application/json' \
   -d '{"user_id":"m7","session_id":"s","message":"привет"}' | grep -i 'HTTP/\|retry-after'
-echo "429 счётчик: $R0 -> $(mt chat_rate_limit_rejected_total)  (ждём +2)"
+echo "429 счётчик: $REJ0 -> $(mt chat_rate_limit_rejected_total)  (ждём +2)"
 
-# ---------------------------------------------------------------- L12/L14
-hdr "L12/L14 Grafana: конфиг + суммы рядов + точный итог"
+# ----------------------------------------------------------------- Grafana
+hdr "Grafana: конфиг + суммы рядов + точный итог"
 GU=$(docker compose exec -T grafana printenv GF_SECURITY_ADMIN_USER 2>/dev/null | tr -d '\r')
 GP=$(docker compose exec -T grafana printenv GF_SECURITY_ADMIN_PASSWORD 2>/dev/null | tr -d '\r')
 GRAFANA="${GU:-admin}:${GP:-admin}"

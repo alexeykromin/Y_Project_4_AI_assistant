@@ -288,28 +288,47 @@ def _extract_booking_id(message: str) -> str | None:
     return None
 
 
-def _extract_choice(message: str) -> int | None:
-    """Извлекает выбор по номеру или порядковому числительному."""
+_MONTH_NAMES = "|".join(MONTHS)  # января|февраля|…|декабря
 
-    if "перв" in message:
+
+def _extract_choice(message: str) -> int | None:
+    """Извлекает выбор по номеру или порядковому числительному.
+
+    Цифры в датах («на 5 ноября», «2026-11-05») номером не считаются, а
+    «вторник» — не «второй»: иначе «самый дешёвый на 5 ноября» бронирует
+    пятый рейс списка вместо самого дешёвого.
+    """
+
+    text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", message.lower())
+    text = re.sub(rf"\b\d{{1,2}}\s+(?:{_MONTH_NAMES})\b", " ", text)
+    if re.search(r"\bперв(?:ый|ая|ое|ую|ого|ому|ым|ом|ой)\b", text):
         return 1
-    if "втор" in message:
+    if re.search(r"\bвтор(?:ой|ая|ое|ую|ого|ому|ым|ом)\b", text):
         return 2
-    if "трет" in message:
+    if re.search(r"\bтрет(?:ий|ья|ье|ью|его|ей|им|ем|ьего|ьей|ьему|ьем|ьими)\b", text):
         return 3
-    match = re.search(r"\b(\d)\b", message)
+    match = re.search(r"\b(\d)\b", text)
     if match:
         return int(match.group(1))
     return None
 
 
 def _extract_confirm(message: str) -> bool | None:
-    """Извлекает явное согласие или отказ."""
+    """Извлекает явное согласие или отказ.
+
+    Подходит только сообщение, целиком состоящее из «да»/«нет» и их
+    синонимов («да», «нет, не надо»). «Да нет, не надо» и «давай
+    забронируй первый» подтверждением не являются: в них первое слово
+    относится к другой фразе, и согласие означало бы отмену или бронь
+    без желания пользователя.
+    """
 
     lowered = message.lower().strip()
-    if re.match(r"^(да|да,|конечно|давай|подтверждаю)\b", lowered):
+    yes = r"(?:да|конечно|давай|подтверждаю)"
+    no = r"(?:нет|не надо|не|откажись)"
+    if re.fullmatch(rf"{yes}(?:[,.!? ]*{yes})*[,.!? ]*", lowered):
         return True
-    if re.match(r"^(нет|не надо|не|откажись)\b", lowered):
+    if re.fullmatch(rf"{no}(?:[,.!? ]*{no})*[,.!? ]*", lowered):
         return False
     return None
 
@@ -386,11 +405,14 @@ def _location_from_candidates(candidates: list[tuple[str, str, str, str]]):
 
 
 def _intent_of(message: str, confirm: bool | None) -> str:
-    """Определяет intent по ключевым словам."""
+    """Определяет intent по ключевым словам.
 
+    Явные глаголы действия проверяются раньше «да»/«нет»: «давай забронируй
+    первый» — это бронь, а не ответ на вопрос об отмене. Ответом на вопрос
+    (intent=cancel) «да»/«нет» считаются, только если в сообщении больше
+    ничего нет — вызов вне ожидания обрабатывает _rules_slots.
+    """
     lowered = message.lower()
-    if confirm is not None:
-        return "cancel"  # ответ на уточняющий вопрос об отмене
     if re.search(r"отмен", lowered):
         return "cancel"
     if re.search(r"заброн|заброни|забронируй|оформи билет|сделай брон", lowered):
@@ -401,6 +423,8 @@ def _intent_of(message: str, confirm: bool | None) -> str:
         return "search"
     if re.search(r"показывай|предпочит|только прям|бюджет", lowered):
         return "set_preferences"
+    if confirm is not None:
+        return "cancel"  # ответ на уточняющий вопрос
     if re.search(r"рейс", lowered):
         return "search"
     return "small_talk"
@@ -414,7 +438,13 @@ def _rules_slots(message: str, pending_slots: dict) -> dict:
     """Собирает слоты по схеме NLU из одного сообщения (режим rules)."""
 
     confirm = _extract_confirm(message)
-    intent = _intent_of(message, confirm)
+    awaiting = pending_slots.get("awaiting_cancel_confirm")
+    if confirm is not None and not awaiting:
+        # «да»/«нет» вне контекста ожидания ничего не делают: движок ответит
+        # подсказкой, а не запустит сценарий отмены.
+        intent = "unknown"
+    else:
+        intent = _intent_of(message, confirm)
     flight_id = _extract_flight_id(message)
     booking_id = _extract_booking_id(message)
 
@@ -446,7 +476,7 @@ def _rules_slots(message: str, pending_slots: dict) -> dict:
         "date": date_value,
         "direct_only": direct_only,
         "transfers_only": _extract_transfers_only(message),
-        "max_budget": budget if intent != "book" else None,
+        "max_budget": budget,
         "flight_choice": flight_choice,
         "booking_choice": booking_choice,
         "flight_id": flight_id,

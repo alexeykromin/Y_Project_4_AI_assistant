@@ -105,10 +105,13 @@ def parse_slots(raw: str) -> Slots:
     вне справочников приводятся к допустимым или отбрасываются, чтобы
     движок получал только проверенные данные. Типовые огрехи модели
     закаляются: числа-строки ("2", "10000") приводятся к int, дата без
-    ведущего нуля ("2026-11-5") нормализуется к ISO; явный номер 0
-    сохраняется (движок ответит подсказкой диапазона, а не потеряет ввод).
+    ведущего нуля ("2026-11-5") нормализуется к ISO; явный номер 0 и
+    отрицательный номер сохраняются (движок ответит подсказкой диапазона,
+    а не потеряет ввод).
     """
 
+    if not isinstance(raw, str):
+        raise NLUError("модель вернула не-JSON ответ")
     text = raw.strip()
     if text.startswith("```"):
         first_newline = text.find("\n")
@@ -136,16 +139,27 @@ def parse_slots(raw: str) -> Slots:
             return value
         return None
 
-    def _clean_int(value: object, minimum: int = 1) -> int | None:
-        """Целое не ниже minimum; цифровая строка закаляется, bool — нет."""
+    def _clean_int(value: object, minimum: int | None = 1) -> int | None:
+        """Целое не ниже minimum (None — без нижней границы).
+
+        Цифровая строка (в том числе с минусом) закаляется, bool — нет.
+        Значение ниже minimum отбрасывается как «не задано»; для номеров
+        по списку minimum=None, чтобы 0 и отрицательные дошли до движка
+        и получили подсказку «от 1 до N».
+        """
         if isinstance(value, bool):
             return None
+        number: int | None = None
         if isinstance(value, int):
-            return value if value >= minimum else None
-        if isinstance(value, str) and value.strip().isdigit():
-            number = int(value.strip())
-            return number if number >= minimum else None
-        return None
+            number = value
+        elif isinstance(value, str):
+            text = value.strip()
+            digits = text[1:] if text.startswith("-") else text
+            if digits.isdigit():
+                number = int(text)
+        if number is None:
+            return None
+        return number if minimum is None or number >= minimum else None
 
     def _clean_date(value: object) -> str | None:
         """Дата YYYY-MM-DD; не padded вариант нормализуется через strptime."""
@@ -173,8 +187,8 @@ def parse_slots(raw: str) -> Slots:
         direct_only=_clean_bool(obj.get("direct_only")),
         transfers_only=_clean_bool(obj.get("transfers_only")),
         max_budget=_clean_int(obj.get("max_budget")),
-        flight_choice=_clean_int(obj.get("flight_choice"), 0),
-        booking_choice=_clean_int(obj.get("booking_choice"), 0),
+        flight_choice=_clean_int(obj.get("flight_choice"), None),
+        booking_choice=_clean_int(obj.get("booking_choice"), None),
         flight_id=_clean_str(obj.get("flight_id")),
         booking_id=_clean_str(obj.get("booking_id")),
         confirm=_clean_bool(obj.get("confirm")),

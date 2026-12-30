@@ -365,12 +365,23 @@ class FlightAgent:
 
         Если в сообщении есть новые параметры маршрута или даты, поиск
         выполняется заново: «забронируй самый дешёвый в Сочи на 11 октября»
-        не должен бронировать рейс из старого списка Москва—Казань.
+        не должен бронировать рейс из старого списка Москва—Казань. Рейс
+        при этом выбирается из списка, который пользователь не видел, —
+        ответ брони помечает это явно.
+
+        Условие сообщения, взаимно исключающее условие показанного списка
+        («прямой» против «только с пересадкой»), не применяется молча:
+        агент спрашивает подтверждение и бронирует только после «да».
         """
         last = await self.store.get_last_flights(user_id, session_id)
         last_search = await self.store.get_last_search(user_id, session_id)
         merged = self._merge_search_slots(slots, last_search)
         need_search = self._needs_new_search(slots, last_search)
+        # Условия списка, который пользователь реально видел: повторный
+        # поиск ниже заменяет last_search, а пометки в ответе относятся
+        # именно к показанному списку.
+        shown_constraints = (last_search or {}).get("constraints") or {}
+        researched = False  # в этом ходе выполнялся новый поиск
         if not last or need_search:
             has_route = (
                 merged.origin_city is not None
@@ -384,6 +395,7 @@ class FlightAgent:
             if has_route and merged.date:
                 result = await self._search_core(user_id, merged, tools)
                 if result.ready:
+                    researched = True
                     last = result.display
                     await self.store.set_last_flights(
                         user_id, session_id, last
@@ -409,6 +421,13 @@ class FlightAgent:
         # явное «пересадки тоже ок» в поиске или сообщении снимает
         # фильтр даже при сохранённом предпочтении прямых.
         last_constraints = (last_search or {}).get("constraints") or {}
+        # Явное «прямой» в сообщении снимает унаследованное «только с
+        # пересадкой» (условия взаимно исключают друг друга), а «пересадки
+        # тоже ок» с ним совместимо и условие списка не трогает.
+        inherited_transfers_only = (
+            None if slots.direct_only is True
+            else last_constraints.get("transfers_only")
+        )
         constraints = {
             "max_budget": _first_not_none(
                 slots.max_budget,
@@ -423,12 +442,24 @@ class FlightAgent:
             or None,
             "transfers_only": _first_not_none(
                 slots.transfers_only,
-                last_constraints.get("transfers_only"),
+                inherited_transfers_only,
             ),
         }
         if constraints["transfers_only"]:
             # «Только с пересадкой» несовместимо с фильтром прямых.
             constraints["direct_only"] = None
+        if (
+            slots.flight_choice is not None
+            and not 1 <= slots.flight_choice <= len(last)
+        ):
+            # Явный номер вне диапазона (0, отрицательный, больше списка) —
+            # подсказка, а не «рейс не найден»: до sentinel-значений
+            # выбора дело не должно доходить.
+            return (
+                f"В списке всего {len(last)} рейсов — назовите номер "
+                f"от 1 до {len(last)}.",
+                None,
+            )
         choice = self._resolve_flight_choice(slots, last, constraints)
         if choice == NO_MATCHING_FLIGHT:
             return self._no_matching_flights_answer(last, constraints), None
@@ -459,6 +490,22 @@ class FlightAgent:
                 + "). Всё равно забронировать? Ответьте «да» или «нет».",
                 "book:" + selected["flight_id"],
             )
+        overridden = self._list_condition_overridden(slots, shown_constraints)
+        if overridden and not researched:
+            # Условие сообщения исключает условие показанного списка: рейс
+            # подходит под новое условие, но бронь — только после явного «да».
+            kind = "прямой" if selected.get("direct") else "с пересадкой"
+            asked = (
+                "рейс с пересадкой" if overridden == "только прямые"
+                else "прямой рейс"
+            )
+            return (
+                f"Список построен по условию «{overridden}», а вы просите "
+                f"{asked}. Забронировать {selected['flight_id']} ({kind}, "
+                f"{format_price(int(selected.get('price', 0)))})? "
+                "Ответьте «да» или «нет».",
+                "book:" + selected["flight_id"],
+            )
         tools.append("create_booking")
         booking = await self.booking.create_booking(
             user_id, selected["flight_id"]
@@ -471,7 +518,37 @@ class FlightAgent:
             f"{format_time(selected['departure_at'])}, цена "
             f"{format_price(selected['price'])}. Статус: подтверждено."
         )
+        if researched:
+            # Список не показывался: пользователь видит выбор постфактум —
+            # честно помечаем это и снятые условия предыдущего поиска.
+            answer += "\nРейс подобран по новому запросу без показа списка"
+            if overridden:
+                answer += (
+                    f"; условие «{overridden}» из предыдущего поиска "
+                    "снято вашим запросом"
+                )
+            answer += "."
         return answer, None
+
+    def _list_condition_overridden(
+        self, slots: Slots, shown_constraints: dict
+    ) -> str | None:
+        """Условие показанного списка, снятое явным противоположным условием
+        сообщения: «только с пересадкой» или «только прямые».
+
+        Взаимно исключающие условия — единственный случай, когда приоритет
+        сообщения меняет смысл выбора. Снятие фильтра («пересадки тоже
+        ок») и уточнения бюджета сюда не входят.
+        """
+
+        if slots.direct_only is True and shown_constraints.get("transfers_only"):
+            return "только с пересадкой"
+        if (
+            slots.transfers_only is True
+            and shown_constraints.get("direct_only") is True
+        ):
+            return "только прямые"
+        return None
 
     async def _run_list_bookings(
         self, user_id: str, session_id: str, tools: list[str]
@@ -883,6 +960,9 @@ class FlightAgent:
         Сторона маршрута наследуется целиком и только если в текущем
         сообщении она не названа ни городом, ни кодом, ни именем
         аэропорта: новый город не должен наследовать старый код.
+        Условия показанного списка (бюджет, только прямые, только с
+        пересадкой) наследуются, если сообщение не задаёт их явно, —
+        так повторный поиск в брони не теряет условия, заданные пользователем.
         """
         if not last_search:
             return slots
@@ -903,6 +983,14 @@ class FlightAgent:
 
         origin_city, origin_code, origin_name = side("origin")
         dest_city, dest_code, dest_name = side("destination")
+        inherited = last_search.get("constraints") or {}
+        # То же правило, что в _run_book: явное «прямой» в сообщении снимает
+        # унаследованное «только с пересадкой», иначе повторный поиск строил
+        # бы список, противоречащий запросу.
+        inherited_transfers_only = (
+            None if slots.direct_only is True
+            else inherited.get("transfers_only")
+        )
         return Slots(
             intent="search",
             origin_city=origin_city,
@@ -912,9 +1000,15 @@ class FlightAgent:
             destination_code=dest_code,
             destination_airport_name=dest_name,
             date=slots.date or last_search.get("date"),
-            direct_only=slots.direct_only,
-            transfers_only=slots.transfers_only,
-            max_budget=slots.max_budget,
+            direct_only=_first_not_none(
+                slots.direct_only, inherited.get("direct_only")
+            ),
+            transfers_only=_first_not_none(
+                slots.transfers_only, inherited_transfers_only
+            ),
+            max_budget=_first_not_none(
+                slots.max_budget, inherited.get("max_budget")
+            ),
             utterance=slots.utterance,
         )
 
