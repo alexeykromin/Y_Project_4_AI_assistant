@@ -297,7 +297,7 @@ def _extract_choice(message: str) -> int | None:
         return 2
     if "трет" in message:
         return 3
-    match = re.search(r"\b([1-9])\b", message)
+    match = re.search(r"\b(\d)\b", message)
     if match:
         return int(match.group(1))
     return None
@@ -318,10 +318,20 @@ def _extract_direct_only(message: str) -> bool | None:
     """Извлекает предпочтение по пересадкам."""
 
     lowered = message.lower()
+    if "только с пересадк" in lowered:
+        return False
     if "прям" in lowered or "без пересадок" in lowered:
         return True
     if "пересадк" in lowered and "без пересадок" not in lowered:
         return False
+    return None
+
+
+def _extract_transfers_only(message: str) -> bool | None:
+    """Явное «только с пересадкой»; «пересадки тоже ок» — не оно."""
+
+    if "только с пересадк" in message.lower():
+        return True
     return None
 
 
@@ -435,6 +445,7 @@ def _rules_slots(message: str, pending_slots: dict) -> dict:
         "destination": destination,
         "date": date_value,
         "direct_only": direct_only,
+        "transfers_only": _extract_transfers_only(message),
         "max_budget": budget if intent != "book" else None,
         "flight_choice": flight_choice,
         "booking_choice": booking_choice,

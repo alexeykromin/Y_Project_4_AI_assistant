@@ -162,4 +162,6 @@ def preference_violations(flight: dict, prefs: dict) -> list[str]:
     direct_only = prefs.get("direct_only")
     if direct_only and not flight.get("direct"):
         violations.append("рейс с пересадкой (предпочтение — только прямые)")
+    if prefs.get("transfers_only") and flight.get("direct"):
+        violations.append("рейс прямой (условие — только с пересадкой)")
     return violations

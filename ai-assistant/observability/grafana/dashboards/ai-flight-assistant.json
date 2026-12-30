@@ -157,7 +157,8 @@
       ],
       "title": "1. Нагрузка: запросы в секунду по эндпоинтам и отклонения лимитом",
       "type": "timeseries",
-      "description": "Как меняется частота запросов и какие эндпоинты получают больше трафика. Отдельная серия — запросы с кодом 429 (rate limit): её рост говорит, что лимит POST /chat слишком строгий или клиент повторяет запросы слишком часто."
+      "description": "Как меняется частота запросов и какие эндпоинты получают больше трафика. Отдельная серия — запросы с кодом 429 (rate limit): её рост говорит, что лимит POST /chat слишком строгий или клиент повторяет запросы слишком часто.",
+      "interval": "1m"
     },
     {
       "datasource": {
@@ -416,7 +417,8 @@
       ],
       "title": "3. Доля ошибок 4xx/5xx и ошибки сервиса бронирований по типам",
       "type": "timeseries",
-      "description": "Доля ответов 4xx и 5xx от общего числа HTTP-запросов (правая ось — ошибки бронирования за период, шт.). Разбивка по error_type показывает, какие ошибки внутреннего сервиса возникают: not_found, conflict, validation, timeout, connection_error, http_5xx."
+      "description": "Доля ответов 4xx и 5xx от общего числа HTTP-запросов (правая ось — ошибки бронирования за период, шт.). Разбивка по error_type показывает, какие ошибки внутреннего сервиса возникают: not_found, conflict, validation, timeout, connection_error, http_5xx.",
+      "interval": "1m"
     },
     {
       "datasource": {
@@ -508,7 +510,8 @@
       ],
       "title": "4. Расход токенов LLM за период, по моделям",
       "type": "timeseries",
-      "description": "increase(...[$__rate_interval]) считает токены за окно, равное шагу графика, поэтому сумма ряда за период не зависит от шага. Разбивка по model отличает расход разных моделей (например, glm-4.5 и fake-model в тестовом режиме)."
+      "description": "increase(...[$__rate_interval]): окно = шаг + scrape (не меньше 4×scrape). Сумма ряда — оценка: события в перекрытии соседних окон учитываются дважды. Точный итог за выбранный период — stat-панели ниже (одно окно $__range). Разбивка по model отличает расход разных моделей.",
+      "interval": "1m"
     },
     {
       "datasource": {
@@ -600,7 +603,182 @@
       ],
       "title": "5. Вызовы инструментов агента за период",
       "type": "timeseries",
-      "description": "Какие инструменты агент вызывает чаще всего: search_flights, list_airports, create_booking, list_bookings, cancel_booking. Сдвиг в сторону create_booking/cancel_booking показывает, что пользователи переходят от поиска к управлению бронированиями."
+      "description": "Какие инструменты агент вызывает чаще всего: search_flights, list_airports, create_booking, list_bookings, cancel_booking. Сдвиг в сторону create_booking/cancel_booking показывает, что пользователи переходят от поиска к управлению бронированиями.",
+      "interval": "1m"
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "6. Токены за период (точно)",
+      "description": "Одно окно increase на весь выбранный период: итог не зависит от шага графика.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 24
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(llm_token_usage_total[$__range]))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "7. Вызовы инструментов за период (точно)",
+      "description": "Одно окно increase на весь выбранный период: итог не зависит от шага графика.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 24
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(agent_tool_calls_total[$__range]))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "8. Отклонения лимитом (429) за период (точно)",
+      "description": "Одно окно increase на весь выбранный период: итог не зависит от шага графика.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 24
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(chat_rate_limit_rejected_total[$__range]))",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
     }
   ],
   "refresh": "10s",

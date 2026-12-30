@@ -97,6 +97,7 @@ def _slots_to_context(slots: Slots) -> dict:
         },
         "date": slots.date,
         "direct_only": slots.direct_only,
+        "transfers_only": slots.transfers_only,
         "max_budget": slots.max_budget,
     }
 
@@ -237,9 +238,18 @@ class FlightAgent:
 
             awaiting = pending.get("awaiting_cancel_confirm")
             if awaiting and slots.confirm is not None:
-                answer = await self._finish_cancel_confirmation(
-                    user_id, str(awaiting), slots.confirm, tools
-                )
+                if str(awaiting).startswith("book:"):
+                    answer = await self._finish_book_confirmation(
+                        user_id,
+                        session_id,
+                        str(awaiting)[5:],
+                        slots.confirm,
+                        tools,
+                    )
+                else:
+                    answer = await self._finish_cancel_confirmation(
+                        user_id, str(awaiting), slots.confirm, tools
+                    )
                 await self._finish_turn(
                     user_id, session_id, message, answer, slots, None
                 )
@@ -411,7 +421,14 @@ class FlightAgent:
                 prefs.direct_only,
             )
             or None,
+            "transfers_only": _first_not_none(
+                slots.transfers_only,
+                last_constraints.get("transfers_only"),
+            ),
         }
+        if constraints["transfers_only"]:
+            # «Только с пересадкой» несовместимо с фильтром прямых.
+            constraints["direct_only"] = None
         choice = self._resolve_flight_choice(slots, last, constraints)
         if choice == NO_MATCHING_FLIGHT:
             return self._no_matching_flights_answer(last, constraints), None
@@ -434,11 +451,18 @@ class FlightAgent:
                 None,
             )
         selected = last[choice - 1]
+        violations = preference_violations(selected, constraints)
+        if violations:
+            return (
+                f"Рейс {selected['flight_id']} не соответствует условиям ("
+                + "; ".join(violations)
+                + "). Всё равно забронировать? Ответьте «да» или «нет».",
+                "book:" + selected["flight_id"],
+            )
         tools.append("create_booking")
         booking = await self.booking.create_booking(
             user_id, selected["flight_id"]
         )
-        violations = preference_violations(selected, constraints)
         answer = (
             f"Готово, бронирование создано: {booking['booking_id']}.\n"
             f"Рейс {selected['flight_id']} ({selected['origin']} → "
@@ -447,11 +471,6 @@ class FlightAgent:
             f"{format_time(selected['departure_at'])}, цена "
             f"{format_price(selected['price'])}. Статус: подтверждено."
         )
-        if violations:
-            answer += (
-                "\nОбратите внимание: рейс не соответствует вашим "
-                "предпочтениям — " + "; ".join(violations) + "."
-            )
         return answer, None
 
     async def _run_list_bookings(
@@ -516,7 +535,7 @@ class FlightAgent:
                 )
             return await self._cancel_booking(user_id, target, tools), None
 
-        if slots.booking_choice:
+        if slots.booking_choice is not None:
             last_ids = await self.store.get_last_bookings(user_id, session_id)
             prefix = ""
             if not last_ids:
@@ -582,6 +601,60 @@ class FlightAgent:
             "идентификатор.",
             None,
         )
+
+    async def _finish_book_confirmation(
+        self,
+        user_id: str,
+        session_id: str,
+        flight_id: str,
+        confirmed: bool,
+        tools: list[str],
+    ) -> str:
+        """Завершает отложенную бронь после ответа «да»/«нет»."""
+        if not confirmed:
+            return "Хорошо, не бронирую. Могу подобрать другой вариант."
+        last = await self.store.get_last_flights(user_id, session_id)
+        selected = next(
+            (f for f in last if f["flight_id"] == flight_id), None
+        )
+        if selected is None:
+            return (
+                f"Рейс {flight_id} больше не доступен в показанном списке. "
+                "Давайте найдём рейсы заново."
+            )
+        last_search = await self.store.get_last_search(user_id, session_id)
+        prefs = await self.store.get_preferences(user_id)
+        lc = (last_search or {}).get("constraints") or {}
+        constraints = {
+            "max_budget": _first_not_none(
+                lc.get("max_budget"), prefs.max_budget
+            ),
+            "direct_only": _first_not_none(
+                lc.get("direct_only"), prefs.direct_only
+            )
+            or None,
+            "transfers_only": lc.get("transfers_only"),
+        }
+        if constraints["transfers_only"]:
+            constraints["direct_only"] = None
+        tools.append("create_booking")
+        booking = await self.booking.create_booking(user_id, flight_id)
+        answer = (
+            f"Готово, бронирование создано: {booking['booking_id']}.\n"
+            f"Рейс {selected['flight_id']} ({selected['origin']} → "
+            f"{selected['destination']}), вылет "
+            f"{format_date(selected['departure_at'][:10])} в "
+            f"{format_time(selected['departure_at'])}, цена "
+            f"{format_price(selected['price'])}. Статус: подтверждено."
+        )
+        violations = preference_violations(selected, constraints)
+        if violations:
+            answer += (
+                "\nОбратите внимание: рейс не соответствует условиям — "
+                + "; ".join(violations)
+                + "."
+            )
+        return answer
 
     async def _finish_cancel_confirmation(
         self, user_id: str, booking_id: str, confirmed: bool, tools: list[str]
@@ -702,9 +775,14 @@ class FlightAgent:
         # чтобы приоритет «условия показанного списка» не докатывался
         # до сохранённых предпочтений. Для preference_violations False
         # равнозначен отсутствию фильтра (проверка truthiness).
+        # Явное «только с пересадкой» отменяет фильтр прямых,
+        # в том числе унаследованный из сохранённых предпочтений.
+        if slots.transfers_only:
+            effective_direct = False
         constraints = {
             "max_budget": effective_budget,
             "direct_only": effective_direct,
+            "transfers_only": slots.transfers_only,
         }
         flights.sort(key=lambda f: (f.get("price", 0), f.get("departure_at", "")))
         matching_ids = {
@@ -802,34 +880,40 @@ class FlightAgent:
     ) -> Slots:
         """Дополняет новые слоты параметрами последнего поиска.
 
-        Если пользователь назвал только новые город и дату, отправление
-        берётся из предыдущего поиска — иначе повторный поиск не сможет
-        построить маршрут.
+        Сторона маршрута наследуется целиком и только если в текущем
+        сообщении она не названа ни городом, ни кодом, ни именем
+        аэропорта: новый город не должен наследовать старый код.
         """
         if not last_search:
             return slots
+
+        def side(prefix: str) -> tuple:
+            new = (
+                getattr(slots, prefix + "_city"),
+                getattr(slots, prefix + "_code"),
+                getattr(slots, prefix + "_airport_name"),
+            )
+            if any(value is not None for value in new):
+                return new
+            return (
+                last_search.get(prefix + "_city"),
+                last_search.get(prefix + "_code"),
+                last_search.get(prefix + "_airport_name"),
+            )
+
+        origin_city, origin_code, origin_name = side("origin")
+        dest_city, dest_code, dest_name = side("destination")
         return Slots(
             intent="search",
-            origin_city=slots.origin_city or last_search.get("origin_city"),
-            origin_code=slots.origin_code or last_search.get("origin_code"),
-            origin_airport_name=(
-                slots.origin_airport_name
-                or last_search.get("origin_airport_name")
-            ),
-            destination_city=(
-                slots.destination_city
-                or last_search.get("destination_city")
-            ),
-            destination_code=(
-                slots.destination_code
-                or last_search.get("destination_code")
-            ),
-            destination_airport_name=(
-                slots.destination_airport_name
-                or last_search.get("destination_airport_name")
-            ),
+            origin_city=origin_city,
+            origin_code=origin_code,
+            origin_airport_name=origin_name,
+            destination_city=dest_city,
+            destination_code=dest_code,
+            destination_airport_name=dest_name,
             date=slots.date or last_search.get("date"),
             direct_only=slots.direct_only,
+            transfers_only=slots.transfers_only,
             max_budget=slots.max_budget,
             utterance=slots.utterance,
         )
@@ -892,7 +976,7 @@ class FlightAgent:
         сохранённые предпочтения). Если подходящих нет, возвращается
         NO_MATCHING_FLIGHT.
         """
-        if slots.flight_choice:
+        if slots.flight_choice is not None:
             return slots.flight_choice
         if slots.flight_id:
             for index, flight in enumerate(flights, start=1):

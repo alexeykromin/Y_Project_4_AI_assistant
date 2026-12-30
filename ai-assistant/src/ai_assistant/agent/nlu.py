@@ -9,6 +9,7 @@ LLM превращает сообщение пользователя и конт
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 
 from ai_assistant.llm.base import LLMError, LLMResult, LLMUsage
 from ai_assistant.llm.client import LLMClient
@@ -24,6 +25,7 @@ SYSTEM_PROMPT = """\
 - destination: аналогично origin
 - date: "YYYY-MM-DD" | null   (только конкретная дата; «на выходных» — null)
 - direct_only: true|false|null  (true — только прямые, false — «с пересадками тоже», null — не упомянуто)
+- transfers_only: true|false|null  (true — ТОЛЬКО при явном «только с пересадкой»; «пересадки тоже ок» — это direct_only=false, а не transfers_only)
 - max_budget: int|null  (максимальная цена в рублях из сообщения)
 - flight_choice: int|null  (номер рейса в списке, 1-based)
 - booking_choice: int|null  (номер бронирования в списке, 1-based)
@@ -86,6 +88,7 @@ class Slots:
     destination_airport_name: str | None = None
     date: str | None = None
     direct_only: bool | None = None
+    transfers_only: bool | None = None
     max_budget: int | None = None
     flight_choice: int | None = None
     booking_choice: int | None = None
@@ -98,9 +101,12 @@ class Slots:
 def parse_slots(raw: str) -> Slots:
     """Разбирает JSON-ответ модели в Slots; при нарушении схемы — NLUError.
 
-    Модель может обернуть JSON в ```-блок — он снимается. Значения \
-вне справочников приводятся к допустимым или отбрасываются, чтобы \
-движок получал только проверенные данные.
+    Модель может обернуть JSON в ```-блок — он снимается. Значения
+    вне справочников приводятся к допустимым или отбрасываются, чтобы
+    движок получал только проверенные данные. Типовые огрехи модели
+    закаляются: числа-строки ("2", "10000") приводятся к int, дата без
+    ведущего нуля ("2026-11-5") нормализуется к ISO; явный номер 0
+    сохраняется (движок ответит подсказкой диапазона, а не потеряет ввод).
     """
 
     text = raw.strip()
@@ -130,17 +136,25 @@ def parse_slots(raw: str) -> Slots:
             return value
         return None
 
-    def _clean_int(value: object) -> int | None:
-        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
-            return value
+    def _clean_int(value: object, minimum: int = 1) -> int | None:
+        """Целое не ниже minimum; цифровая строка закаляется, bool — нет."""
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value if value >= minimum else None
+        if isinstance(value, str) and value.strip().isdigit():
+            number = int(value.strip())
+            return number if number >= minimum else None
         return None
 
     def _clean_date(value: object) -> str | None:
-        if isinstance(value, str):
-            v = value.strip()
-            if len(v) == 10 and v[4] == "-" and v[7] == "-":
-                return v
-        return None
+        """Дата YYYY-MM-DD; не padded вариант нормализуется через strptime."""
+        if not isinstance(value, str):
+            return None
+        try:
+            return datetime.strptime(value.strip(), "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            return None
 
     origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
     destination = (
@@ -157,9 +171,10 @@ def parse_slots(raw: str) -> Slots:
         destination_airport_name=_clean_str(destination.get("airport_name")),
         date=_clean_date(obj.get("date")),
         direct_only=_clean_bool(obj.get("direct_only")),
+        transfers_only=_clean_bool(obj.get("transfers_only")),
         max_budget=_clean_int(obj.get("max_budget")),
-        flight_choice=_clean_int(obj.get("flight_choice")),
-        booking_choice=_clean_int(obj.get("booking_choice")),
+        flight_choice=_clean_int(obj.get("flight_choice"), 0),
+        booking_choice=_clean_int(obj.get("booking_choice"), 0),
         flight_id=_clean_str(obj.get("flight_id")),
         booking_id=_clean_str(obj.get("booking_id")),
         confirm=_clean_bool(obj.get("confirm")),
@@ -170,8 +185,8 @@ def parse_slots(raw: str) -> Slots:
 def build_history_context(pending_slots: dict) -> str:
     """Собирает компактное описание контекста сессии для промпта.
 
-    pending_slots — слоты последнего разбора; в промпт идут только \
-заполненные поля, чтобы не раздувать контекст.
+    pending_slots — слоты последнего разбора; в промпт идут только
+    заполненные поля, чтобы не раздувать контекст.
     """
 
     if not pending_slots:
